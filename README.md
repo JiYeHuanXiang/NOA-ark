@@ -1,10 +1,11 @@
 # noa-ark
 
-把 **QQ 官方机器人开放平台**（`api.bot.qq.com`，v2 WSS + REST）翻译成 **[OneBot v11](https://github.com/botuniverse/onebot-11)** 的独立适配器，让 go-cqhttp 时代的旧 OneBot 程序（NoneBot、Koishi、zerobot 插件等）可以像连接 NapCat / go-cqhttp 一样继续运行。
+把 **QQ 官方机器人开放平台**（`api.bot.qq.com`，v2 WSS + REST）翻译成 **[OneBot v11](https://github.com/botuniverse/onebot-11)** 的独立适配器，让 go-cqhttp 时代的旧 OneBot 程序（NoneBot、Koishi、zerobot 插件等）可以像连接 NapCat / go-cqhttp 一样继续运行。0.2 起还提供 **Bridge 模式**：把 dsh 作为 OneBot v11 客户端接入外部 OneBot 平台，由 dsh AI 回复消息。
 
 > 状态：`0.2.0`，早期版本。Ark 模式只使用 QQ 官方开放平台能力；Bridge 模式只做标准 OneBot v11 客户端接入，由用户自备外部 OneBot 平台。不做 QQ 客户端协议逆向、不模拟客户端登录。平台不支持或本适配器未接线的动作会**明确失败**，不会静默成功。
 
 ```
+Ark 模式
 QQ 用户
    │
    ▼
@@ -13,9 +14,19 @@ QQ 开放平台（api.bot.qq.com，WSS + REST）
    ▼
 noa-ark
    └─ OneBot v11 正向 WS / 反向 WS
+
+Bridge 模式（dsh 插件）
+外部 OneBot 平台（NapCat / go-cqhttp / …）
+   ⇅  正向 WS 或反向 WS
+noa-ark（Bridge）
+   │
+   ▼
+dsh AI
 ```
 
 ## 特性
+
+> **Ark 模式**提供以下 OneBot 服务端能力；**dsh 组合包**另有 Bridge 模式，连接方式与安全模式见下文「dsh 插件」章节。
 
 - **OneBot v11**：38 个标准动作（其中 16 个平台无能力/未接线的动作明确拒绝）、消息 / 通知 / 请求事件、正向 WS 与反向 WS。
 - **稳定的伪 QQ 号**：官方只有 openid；`mapped` 模式会持久化映射成可反查的伪号。
@@ -23,11 +34,11 @@ noa-ark
 - **富媒体**：公网 URL、≤5MB 本地文件 / `base64://` 直传，>5MB 自动分片上传（官方硬上限 200MB）；入站图片/语音可缓存为本地文件。
 - **群成员**：列表、详情、移除成员（官方白名单接口，底层为批量接口）。
 - **可选扩展 `noa/1`**：markdown（含模板/素材图片）、内嵌键盘、图文卡片、互动事件、菜单/面板读写、入群申请与自动审批、群管理（禁言/黑名单/群状态）、单聊流式、互动召回、分享链接与补充通知事件。
-- **dsh 组合包**：可作为 DeepSeek Harness 插件加载。Ark 模式接管已运行的 `dsh-qqbot`，对外提供 OneBot 正/反向 WS 并与 dsh 做回复隔离；Bridge 模式作为 OneBot v11 客户端接入外部平台，由 dsh AI 回复消息。
+- **dsh 组合包**：可作为 DeepSeek Harness 插件加载。Ark 模式接管已运行的 `dsh-qqbot`，对外提供 OneBot 正/反向 WS 并与 dsh 做回复隔离；Bridge 模式作为 OneBot v11 客户端通过正向/反向 WS 接入外部平台，由 dsh AI 回复消息，可选安全模式（默认关闭，仅作用于 Bridge 入站消息）。
 
-## 快速开始
+## 快速开始（Ark 模式）
 
-要求 **Node.js >= 20.3**。先在 [QQ 开放平台](https://q.qq.com/) 创建机器人，获取 AppID 与 AppSecret。
+要求 **Node.js >= 20.3**。Ark 模式先在 [QQ 开放平台](https://q.qq.com/) 创建机器人，获取 AppID 与 AppSecret；Bridge 模式不需要 QQ 凭据，见下文「dsh 插件」。
 
 ```bash
 git clone <repo-url> noa-ark
@@ -65,6 +76,8 @@ npm start
 
 鉴权：`Authorization: Bearer <accessToken>` 或 `?access_token=`；token 为空表示不鉴权，**仅限本机使用**。
 
+`npm start` 运行独立进程（Ark 模式）。Bridge 模式只在 dsh 插件中提供，不需要 QQ 开放平台凭据；安装与配置见下文「dsh 插件」或 [docs/PLUGIN.zh.md](docs/PLUGIN.zh.md)。
+
 ## 配置
 
 复制 `config.example.json` 到 `~/.noa/config.json`（或 `NOA_CONFIG` 指向的位置），按需修改。最小配置示例：
@@ -84,6 +97,8 @@ npm start
 
 需要反向 WS 时，把下游程序地址填入 `reverseUrls`；`onebot.mode` 可限定只开正向（`forward`）、只连反向（`reverse`）或两者（`both`，默认）。
 
+dsh 插件的顶层 `mode` 与 `bridge` 配置见下方完整示例；独立进程只读取 Ark 相关字段。Bridge 模式（dsh 接入外部 OneBot 平台）的配置说明见 [docs/PLUGIN.zh.md](docs/PLUGIN.zh.md)。
+
 常用配置项：
 
 | 键 | 说明 |
@@ -91,9 +106,16 @@ npm start
 | `idMode` | `mapped`（默认）：openid → 稳定伪 QQ 号；`passthrough`：直接透传 openid 字符串 |
 | `passiveOverflow` | 被动窗口用尽后：`fail`（默认，明确失败）或 `proactive`（转主动消息，受本地配额节流） |
 | `intents` | `0`（默认，自动）：订阅 `1<<25 \| 1<<24`，平台拒绝群成员事件时回退 `1<<25`；填正整数则原样使用 |
-| `onebot.mode` | WS 模式：`forward`（只开正向服务端）/ `reverse`（只连 `reverseUrls`）/ `both`（默认） |
-| `onebot.wsPort` / `onebot.wsPath` | 正向 WS 监听端口与路径（默认 `7791` / `/ws`） |
-| `onebot.reverseUrls` | 反向 WS：适配器拨号连接旧程序 |
+| `mode` | dsh 插件运行模式：`ark`（默认，接管 dsh-qqbot）/ `bridge`（接入外部 OneBot 平台） |
+| `onebot.mode` | Ark 模式 WS：`forward`（只开正向服务端）/ `reverse`（只连 `reverseUrls`）/ `both`（默认） |
+| `onebot.wsPort` / `onebot.wsPath` | Ark 正向 WS 监听端口与路径（默认 `7791` / `/ws`） |
+| `onebot.reverseUrls` | Ark 反向 WS：适配器拨号连接旧程序 |
+| `bridge.mode` | Bridge 连接方式：`forward`（默认，dsh 拨入外部平台）/ `reverse`（外部平台拨入 dsh）/ `both` |
+| `bridge.wsUrl` | Bridge 正向 WS 地址，默认 `ws://127.0.0.1:5701` |
+| `bridge.reversePort` / `bridge.reversePath` | Bridge 反向 WS 本机监听，默认 `6700` / `/ws` |
+| `bridge.accessToken` | 外部平台鉴权令牌（正向与反向共用） |
+| `bridge.groupReply` | 群聊回复策略：`mention`（默认，仅被 @ 时回复）/ `all` / `off` |
+| `bridge.safeMode` / `bridge.safeReply` | 安全模式（默认关闭）与拒绝回复语（默认空，表示忽略）；只影响 Bridge 入站消息 |
 | `noa.ext.*` | `noa/1` 扩展开关，全部默认 `false`；未启用时对应段/动作明确失败 |
 | `noa.autoAckInteraction` | `INTERACTION_CREATE`（type 11/12）是否先自动 ACK `code=0`（默认 `true`） |
 | `noa.interactionRaw` | 互动事件里是否附带官方原始 `d`（默认 `false`） |
@@ -105,6 +127,17 @@ npm start
 
 ```json
 {
+  "mode": "ark",
+  "bridge": {
+    "mode": "forward",
+    "wsUrl": "ws://127.0.0.1:5701",
+    "reversePort": 6700,
+    "reversePath": "/ws",
+    "accessToken": "",
+    "groupReply": "mention",
+    "safeMode": false,
+    "safeReply": ""
+  },
   "idMode": "mapped",
   "passiveOverflow": "fail",
   "intents": 0,
@@ -186,19 +219,21 @@ npm start
 - **发送侧**：`send_*` 支持可选 `event_id` 被动回复；本地富媒体 >5MB 自动分片上传。
 - `get_version_info` 会返回 `noa_ext_version: "noa/1"` 与已启用能力列表。
 
-## dsh 插件：接管 dsh-qqbot
+## dsh 插件：Ark / Bridge 两种模式
 
-本仓库同时是一个 **dsh（DeepSeek Harness）组合包**。安装到 dsh profile 后，它不另开 QQ 连接，而是旁路已运行的 `@tencent-connect/dsh-qqbot`：
+本仓库同时是一个 **dsh（DeepSeek Harness）组合包**。安装到 dsh profile 后有两种运行模式（设置页「运行模式」或配置顶层 `mode`）：
 
-- 入站消息在中间件之前从 `handleInboundMessage` 取出，非消息事件从 `rawEvent` 取出，统一转成 OneBot v11 事件；
-- OneBot 动作走官方 REST，复用运行中 QQBot 的凭据；
-- 对外提供 OneBot 正向 / 反向 WS。
+- **Ark 模式**（默认）：不另开 QQ 连接，而是旁路已运行的 `@tencent-connect/dsh-qqbot`：
+  - 入站消息在中间件之前从 `handleInboundMessage` 取出，非消息事件从 `rawEvent` 取出，统一转成 OneBot v11 事件；
+  - OneBot 动作走官方 REST，复用运行中 QQBot 的凭据；
+  - 对外提供 OneBot 正向 / 反向 WS。
+- **Bridge 模式**：不接管 dsh-qqbot，作为 OneBot v11 客户端通过正向/反向 WS 接入外部平台，由 dsh AI 回复消息（详见下文）。
 
 目标宿主组合：dsh `0.2.2-rc.5` + `@tencent-connect/dsh-qqbot` `0.5.5` + `@tencent-connect/qqbot-nodejs` `1.0.5`。`package.json` 的 `engines.dsh` 声明为 `>=0.2.2-rc.5 <0.2.3-0`，dsh 安装与启动时会按它检查兼容性；dsh-qqbot 或 QQ Bot SDK 升级后需要重新验收接管层。
 
-默认 `takeover.isolation: auto`：**有 OneBot 客户端在线时，dsh-qqbot 暂停处理入站消息**（包括斜杠命令与 typing），避免 dsh 与外接 OneBot 程序同时回复；客户端全部断开后 dsh 自动恢复。`auto` 需要至少一个 OneBot 客户端保持连接；桥启动时的第一条消息可能仍由 dsh 处理。
+Ark 模式下默认 `takeover.isolation: auto`：**有 OneBot 客户端在线时，dsh-qqbot 暂停处理入站消息**（包括斜杠命令与 typing），避免 dsh 与外接 OneBot 程序同时回复；客户端全部断开后 dsh 自动恢复。`auto` 需要至少一个 OneBot 客户端保持连接；桥启动时的第一条消息可能仍由 dsh 处理。
 
-隔离生效时，QQ 消息只到外接 OneBot 程序，dsh AI 不会看到它。需要由 dsh AI 回答时，外接程序调用 `noa_dsh_chat`（`dshChat.enable=true`）拿回文本回复，再自行发送。`dshChat.restrictTools`（默认 `true`）是限制开关：开启时 AI 只能对话，任何读文件 / 写文件 / 命令 / 子代理等工具调用都会被拒绝；关闭后 AI 拥有 dsh 完整工具权限。OneBot 服务开关、回复隔离（`auto`/`always`/`off`）与 `dshChat` 开关都在「设置 → NOA 方舟」页（或「插件管理 → noa-ark → 配置」）可热切换。
+Ark 模式隔离生效时，QQ 消息只到外接 OneBot 程序，dsh AI 不会看到它。需要由 dsh AI 回答时，外接程序调用 `noa_dsh_chat`（`dshChat.enable=true`）拿回文本回复，再自行发送。`dshChat.restrictTools`（默认 `true`）是限制开关：开启时 AI 只能对话，任何读文件 / 写文件 / 命令 / 子代理等工具调用都会被拒绝；关闭后 AI 拥有 dsh 完整工具权限。Ark 模式的 OneBot 服务开关、回复隔离（`auto`/`always`/`off`）与 `dshChat` 开关都在「设置 → NOA 方舟」页（或「插件管理 → noa-ark → 配置」）可热切换；Bridge 模式的连接方式、群回复策略与安全模式也在同一页。
 
 ### Bridge 模式：dsh 接入外部 OneBot 平台
 
@@ -242,7 +277,7 @@ dsh plugin --profile <profile> add link:/absolute/path/to/noa-ark
 # 重启 dsh
 ```
 
-前提是 dsh-qqbot 已在当前 profile 的 `dsh.profile.bundles` 中启用并完成 QQ 绑定。插件页与开关说明见 **[docs/PLUGIN.zh.md](docs/PLUGIN.zh.md)** / **[docs/PLUGIN.md](docs/PLUGIN.md)**。
+Ark 模式要求 dsh-qqbot 已在当前 profile 的 `dsh.profile.bundles` 中启用并完成 QQ 绑定；Bridge 模式不需要 dsh-qqbot，只需要 dsh AI 服务（`dsh-agent-loop`）可用。插件页与开关说明见 **[docs/PLUGIN.zh.md](docs/PLUGIN.zh.md)** / **[docs/PLUGIN.md](docs/PLUGIN.md)**。
 
 ## 开发与测试
 
@@ -262,7 +297,7 @@ src/
   config.ts            配置模型与加载
   core/                openid 映射、被动窗口、主动配额、媒体缓存、消息段转换
   official/            官方 WSS 网关与 v2 REST
-  onebot/              OneBot v11 事件、动作路由、正向 / 反向 WS、Bridge 上游客户端
+  onebot/              OneBot v11 事件、动作路由、正向 / 反向 WS、Bridge 上游客户端与反向服务端
   noa/                 noa/1 扩展（事件、动作路由、服务、入群审批）
   dsh/                 dsh 组合包入口、dsh-qqbot 接管层、Bridge 模式
   bridge.ts            事件 fan-out 与发送实现
@@ -285,11 +320,14 @@ docs/                  用户手册与插件说明
 - 非空 `accessToken` 会校验 `Authorization: Bearer` 或 `?access_token=`。
 - 凭据不会写入日志；`NOA_DEBUG=1` 会输出更多消息摘要，排查后请关闭。
 - 媒体缓存会拒绝本机/内网字面量地址与跳入内网的重定向，但不做 DNS 解析后的 IP 固定。
+- Bridge 安全模式默认关闭；开启后只作用于 Bridge 入站消息，AI 工具仅放行 `web_search` / `web_fetch`，分类失败一律拒绝。
 
 ## 已知限制与后续计划
 
 - `noa/1` 灰度能力（菜单 / 面板 / 群管理 / 素材 / 流式）的真机验证；全员禁言端点真机确认。
 - 更多群管理接口。
+- Bridge 模式只支持 OneBot v11 WS（正向客户端 / 反向服务端），不支持 HTTP API；只发送纯文本；反向监听仅绑定 `127.0.0.1`。
+- Bridge 安全模式的分类由 AI 完成，不是确定性规则；真正的硬边界是 `safe` 工具策略，分类失败一律拒绝。
 - dsh-qqbot master 的未发布改动（0.6 方向）与 `@tencent-connect/qqbot-nodejs` 1.0.6 / 1.1.0 尚未验证。
 
 欢迎提交 issue / PR。
