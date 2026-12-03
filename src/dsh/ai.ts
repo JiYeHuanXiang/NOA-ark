@@ -86,6 +86,7 @@ interface ConversationRecord {
 export class DshChatService implements NoaAiChat {
   private readonly records = new Map<string, ConversationRecord>();
   private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly generations = new Map<string, number>();
   private closed = false;
 
   constructor(
@@ -108,7 +109,39 @@ export class DshChatService implements NoaAiChat {
   async chat(request: NoaAiChatRequest): Promise<NoaAiChatResult> {
     if (this.closed) throw new Error('dsh 插件正在卸载，AI 对话已停止');
     const conversationId = request.conversationId ?? `chat-${randomUUID()}`;
-    return this.enqueue(conversationId, () => this.runTurn(conversationId, request));
+    return this.enqueue(
+      conversationId,
+      (generation) => this.runTurn(conversationId, request, generation),
+    );
+  }
+
+  cancel(conversationId: string, reason = '会话已中断'): void {
+    const record = this.records.get(conversationId);
+    if (!this.queues.has(conversationId) && (record === undefined || record.busy === 0)) {
+      return;
+    }
+    this.generations.set(conversationId, (this.generations.get(conversationId) ?? 0) + 1);
+    if (record === undefined || record.busy === 0) return;
+    try {
+      record.handle.agent.cancel({ kind: 'hook', reason });
+    } catch (err) {
+      this.logger.debug(`dshChat 取消失败：${errText(err)}`);
+    }
+  }
+
+  cancelAll(reason = '会话已中断'): void {
+    const keys = new Set([...this.queues.keys(), ...this.records.keys()]);
+    for (const key of keys) {
+      const record = this.records.get(key);
+      if (!this.queues.has(key) && (record === undefined || record.busy === 0)) continue;
+      this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
+      if (record === undefined || record.busy === 0) continue;
+      try {
+        record.handle.agent.cancel({ kind: 'hook', reason });
+      } catch (err) {
+        this.logger.debug(`dshChat 取消失败：${errText(err)}`);
+      }
+    }
   }
 
   async close(): Promise<void> {
@@ -117,21 +150,36 @@ export class DshChatService implements NoaAiChat {
     await this.disposeAll();
   }
 
-  private enqueue<T>(key: string, run: () => Promise<T>): Promise<T> {
+  private enqueue<T>(key: string, run: (generation: number) => Promise<T>): Promise<T> {
+    const generation = this.generations.get(key) ?? 0;
     const previous = this.queues.get(key) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(run);
+    const next = previous.catch(() => undefined).then(() => {
+      if (this.closed) throw new Error('dsh 插件正在卸载，AI 对话已停止');
+      if ((this.generations.get(key) ?? 0) !== generation) {
+        throw new Error('AI 对话已被中断');
+      }
+      return run(generation);
+    });
     this.queues.set(key, next);
     return next.finally(() => {
       if (this.queues.get(key) === next) this.queues.delete(key);
+      if (!this.records.has(key) && !this.queues.has(key)) this.generations.delete(key);
     });
   }
 
-  private async runTurn(conversationId: string, request: NoaAiChatRequest): Promise<NoaAiChatResult> {
+  private async runTurn(
+    conversationId: string,
+    request: NoaAiChatRequest,
+    generation: number,
+  ): Promise<NoaAiChatResult> {
     const policy: DshToolPolicy = request.toolPolicy
       ?? (this.conf.restrictTools ? 'chat' : 'full');
     const record = await this.ensureAgent(conversationId, policy);
     record.busy += 1;
     try {
+      if ((this.generations.get(conversationId) ?? 0) !== generation) {
+        throw new Error('AI 对话已被中断');
+      }
       const agent = record.handle.agent;
       const timeoutMs = request.timeoutMs ?? this.conf.timeoutMs;
       const firstSeq = agent.session.seq;

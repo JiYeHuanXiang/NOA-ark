@@ -116,6 +116,7 @@ dsh 插件的顶层 `mode` 与 `bridge` 配置见下方完整示例；独立进�
 | `bridge.accessToken` | 外部平台鉴权令牌（正向与反向共用） |
 | `bridge.groupReply` | 群聊回复策略：`mention`（默认，仅被 @ 时回复）/ `all` / `off` |
 | `bridge.safeMode` / `bridge.safeReply` | 安全模式（默认关闭）与拒绝回复语（默认空，表示忽略）；只影响 Bridge 入站消息 |
+| `bridge.interruptNotice` | 切换模式、修改连接配置或停止 Bridge 时发给外部平台的提示；留空表示只关闭连接、不发送提示 |
 | `noa.ext.*` | `noa/1` 扩展开关，全部默认 `false`；未启用时对应段/动作明确失败 |
 | `noa.autoAckInteraction` | `INTERACTION_CREATE`（type 11/12）是否先自动 ACK `code=0`（默认 `true`） |
 | `noa.interactionRaw` | 互动事件里是否附带官方原始 `d`（默认 `false`） |
@@ -136,7 +137,8 @@ dsh 插件的顶层 `mode` 与 `bridge` 配置见下方完整示例；独立进�
     "accessToken": "",
     "groupReply": "mention",
     "safeMode": false,
-    "safeReply": ""
+    "safeReply": "",
+    "interruptNotice": "Bridge 连接已中断，当前对话已终止。"
   },
   "idMode": "mapped",
   "passiveOverflow": "fail",
@@ -233,7 +235,7 @@ dsh 插件的顶层 `mode` 与 `bridge` 配置见下方完整示例；独立进�
 
 Ark 模式下默认 `takeover.isolation: auto`：**有 OneBot 客户端在线时，dsh-qqbot 暂停处理入站消息**（包括斜杠命令与 typing），避免 dsh 与外接 OneBot 程序同时回复；客户端全部断开后 dsh 自动恢复。`auto` 需要至少一个 OneBot 客户端保持连接；桥启动时的第一条消息可能仍由 dsh 处理。
 
-Ark 模式隔离生效时，QQ 消息只到外接 OneBot 程序，dsh AI 不会看到它。需要由 dsh AI 回答时，外接程序调用 `noa_dsh_chat`（`dshChat.enable=true`）拿回文本回复，再自行发送。`dshChat.restrictTools`（默认 `true`）是限制开关：开启时 AI 只能对话，任何读文件 / 写文件 / 命令 / 子代理等工具调用都会被拒绝；关闭后 AI 拥有 dsh 完整工具权限。Ark 模式的 OneBot 服务开关、回复隔离（`auto`/`always`/`off`）与 `dshChat` 开关都在「设置 → NOA 方舟」页（或「插件管理 → noa-ark → 配置」）可热切换；Bridge 模式的连接方式、群回复策略与安全模式也在同一页。
+Ark 模式隔离生效时，QQ 消息只到外接 OneBot 程序，dsh AI 不会看到它。需要由 dsh AI 回答时，外接程序调用 `noa_dsh_chat`（`dshChat.enable=true`）拿回文本回复，再自行发送。切换模式或卸载插件时，插件创建的在途 AI 对话会被取消；Ark 侧的 OneBot 客户端会收到连接关闭。`dshChat.restrictTools`（默认 `true`）是限制开关：开启时 AI 只能对话，任何读文件 / 写文件 / 命令 / 子代理等工具调用都会被拒绝；关闭后 AI 拥有 dsh 完整工具权限。Ark 模式的 OneBot 服务开关、回复隔离（`auto`/`always`/`off`）与 `dshChat` 开关都在「设置 → NOA 方舟」页（或「插件管理 → noa-ark → 配置」）可热切换；Bridge 模式的连接方式、群回复策略与安全模式也在同一页。
 
 ### Bridge 模式：dsh 接入外部 OneBot 平台
 
@@ -252,6 +254,7 @@ Ark 模式隔离生效时，QQ 消息只到外接 OneBot 程序，dsh AI 不会�
   - AI 工具策略只允许 `web_search` / `web_fetch` 与知识库回复，禁止读取/写入/修改/执行本地文件与命令；
   - 分类失败或结果无法解析时按拒绝处理（fail closed）；
   - 安全模式会额外增加一次 AI 分类调用；关闭后由 `dshChat.restrictTools` 决定是否只允许对话；
+- 切换模式、修改 Bridge 连接配置或停止 Bridge 时：立即取消在途 AI 对话与排队中的后续轮次，并向来源私聊/群发送 `bridge.interruptNotice`（默认“Bridge 连接已中断，当前对话已终止。”）；留空则只关闭连接。提示发送最多等待 1.5 秒，避免切换被长时间阻塞；
 - `user_id == self_id` 的自身消息会被忽略，避免回复回环；
 - 外部平台的鉴权令牌放在 `bridge.accessToken`（正向与反向共用），设置页不回显。
 

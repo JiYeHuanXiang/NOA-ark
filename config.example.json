@@ -8,7 +8,8 @@
     "accessToken": "",
     "groupReply": "mention",
     "safeMode": false,
-    "safeReply": ""
+    "safeReply": "",
+    "interruptNotice": "Bridge 连接已中断，当前对话已终止。"
   },
   "idMode": "mapped",
   "passiveOverflow": "fail",

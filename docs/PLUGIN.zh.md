@@ -22,7 +22,7 @@
 - Ark 模式：OneBot 服务启用开关、WS 模式（正向 / 反向 / 双向）、正向端口与路径、反向地址。
 - Ark 模式：回复隔离 `auto` / `always` / `off`。
 - Ark 模式：dsh AI 对话——是否允许 `noa_dsh_chat`，以及是否限制为「仅对话回复」。
-- Bridge 模式：连接方式（`forward` / `reverse` / `both`）、正向 WS 地址、反向监听端口与路径、群聊回复策略（`mention` / `all` / `off`）、安全模式与拒绝回复语。
+- Bridge 模式：连接方式（`forward` / `reverse` / `both`）、正向 WS 地址、反向监听端口与路径、群聊回复策略（`mention` / `all` / `off`）、安全模式与拒绝回复语、切换模式/修改连接配置/停止时的中断提示语。
 
 鉴权令牌不会回显；Ark 模式在 profile 配置里设置 `onebot.accessToken`，Bridge 模式设置 `bridge.accessToken`。`takeover.appId`、`takeover.autoAckInteraction`、`noa.ext.*` 等其余配置仍在 profile 的 `cordis.patch.yml` 中编辑。
 
@@ -60,6 +60,12 @@ Bridge 模式不接管 dsh-qqbot，而是作为 OneBot v11 客户端连接外部
 - 分类失败、超时或输出无法解析时按拒绝处理（fail closed）；分类本身禁用全部工具，并使用一次性会话；
 - 安全模式会额外增加一次 AI 调用；关闭安全模式后，是否限制工具由 `dshChat.restrictTools` 决定（默认只允许对话，不联网）。
 
+切换模式、修改 Bridge 连接配置或停止 Bridge 时：
+
+- 立即取消在途 AI 对话（包括安全分类）与排队中的后续轮次，不会让旧回复继续生成后丢弃；
+- 向来源私聊/群发送 `bridge.interruptNotice`（默认“Bridge 连接已中断，当前对话已终止。”），留空则只关闭连接；
+- 提示发送最多等待 1.5 秒，随后关闭正向/反向 WS；模式切换会等待旧连接收尾后再启动新模式。
+
 联调：`python tools/fake-onebot/fake_onebot.py`，控制台 `http://127.0.0.1:8899`。正向 WS 为 `ws://127.0.0.1:5701`；反向联调把假平台的「反向WS」地址设为 `ws://127.0.0.1:6700/ws`，并在设置页选择 Bridge → reverse 或 both。
 
 ## 使用步骤
@@ -84,6 +90,7 @@ Bridge 模式不接管 dsh-qqbot，而是作为 OneBot v11 客户端连接外部
 - Bridge 模式只支持 OneBot v11 的 WS 接入（正向客户端或反向服务端），不接 HTTP API；不开放 Ark 的 OneBot 服务端。
 - Bridge 模式只发送纯文本回复；图片、语音、CQ 码等入站非文本内容会被忽略。
 - 安全模式的分类由 AI 完成，不是确定性规则；真正的硬边界是 `safe` 工具策略。分类失败时一律拒绝。
+- 切换模式、修改 Bridge 连接配置或卸载插件会取消插件创建的在途 AI 对话；Ark 侧外接 OneBot 客户端会收到连接关闭。
 - 修改磁盘文件后需要重启 dsh；设置页中的易变字段（运行模式、OneBot 绑定、隔离、Bridge 连接方式与安全模式、dsh AI 开关）保存后即时生效。
 - 用 `file:` 安装会固定当前打包快照；仓库更新后需重新打包并重装。
 - `@tencent-connect/dsh-qqbot` 的未发布改动（0.6 方向）与 `@tencent-connect/qqbot-nodejs` 1.0.6 / 1.1.0 尚未验证。

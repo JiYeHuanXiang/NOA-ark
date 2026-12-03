@@ -141,6 +141,7 @@ describe('normalizePluginConfig', () => {
       groupReply: 'mention',
       safeMode: false,
       safeReply: '',
+      interruptNotice: 'Bridge 连接已中断，当前对话已终止。',
     });
   });
 
@@ -158,6 +159,7 @@ describe('normalizePluginConfig', () => {
           groupReply: 'all',
           safeMode: false,
           safeReply: '拒绝执行',
+          interruptNotice: '连接中断',
         },
       },
       (message) => warnings.push(message),
@@ -173,6 +175,7 @@ describe('normalizePluginConfig', () => {
       groupReply: 'all',
       safeMode: false,
       safeReply: '拒绝执行',
+      interruptNotice: '连接中断',
     });
     expect(warnings).toEqual([]);
   });
@@ -236,6 +239,7 @@ describe('dsh Config schema', () => {
         groupReply: { get(): string };
         safeMode: { get(): boolean };
         safeReply: { get(): string };
+        interruptNotice: { get(): string };
       };
     };
 
@@ -248,6 +252,7 @@ describe('dsh Config schema', () => {
     expect(parsed.bridge.groupReply.get()).toBe('mention');
     expect(parsed.bridge.safeMode.get()).toBe(false);
     expect(parsed.bridge.safeReply.get()).toBe('');
+    expect(parsed.bridge.interruptNotice.get()).toBe('Bridge 连接已中断，当前对话已终止。');
   });
 
   it('exposes volatile OneBot WS fields with defaults', () => {

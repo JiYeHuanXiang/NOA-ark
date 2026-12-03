@@ -39,6 +39,8 @@
           safeMode: false
           # 安全模式拒绝回复语；留空表示忽略被拒绝的消息。
           safeReply: ''
+          # 切换模式、修改连接配置或停止 Bridge 时发送给外部平台的提示；留空表示不发送。
+          interruptNotice: 'Bridge 连接已中断，当前对话已终止。'
         takeover:
           appId: ''
           autoAckInteraction: false

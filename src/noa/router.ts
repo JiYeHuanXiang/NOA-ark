@@ -31,6 +31,10 @@ export interface NoaAiChatResult {
 
 export interface NoaAiChat {
   chat(request: NoaAiChatRequest): Promise<NoaAiChatResult>;
+
+  cancel?(conversationId: string, reason?: string): void;
+
+  cancelAll?(reason?: string): void;
 }
 
 export interface NoaRouterDeps {

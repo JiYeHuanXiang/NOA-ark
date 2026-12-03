@@ -60,10 +60,18 @@ function makeSession(): {
 
 function makeAgent(behavior: AgentBehavior = {}) {
   const session = makeSession();
+  let releaseIdle: (() => void) | undefined;
+  const idle = behavior.fail === 'hang'
+    ? new Promise<void>((resolve) => {
+      releaseIdle = resolve;
+    })
+    : undefined;
   const agent = {
     session,
     options: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
-    cancel: vi.fn(),
+    cancel: vi.fn(() => {
+      releaseIdle?.();
+    }),
     followup: vi.fn((message: unknown) => {
       session.append({ type: 'turn/start', data: { turn: 1 } });
       session.append({ type: 'user/message', data: { message } });
@@ -86,7 +94,7 @@ function makeAgent(behavior: AgentBehavior = {}) {
       session.append({ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
     }),
     whenIdle: vi.fn(() => {
-      if (behavior.fail === 'hang') return new Promise<void>(() => undefined);
+      if (behavior.fail === 'hang') return idle!;
       return Promise.resolve();
     }),
   };
@@ -191,6 +199,56 @@ describe('DshChatService', () => {
     expect(guard({ name: 'write' })).toBe(SAFE_TOOL_DENY_REASON);
     expect(guard({ name: 'bash' })).toBe(SAFE_TOOL_DENY_REASON);
     expect(guard()).toBe(SAFE_TOOL_DENY_REASON);
+  });
+
+  it('cancels busy conversations on request', async () => {
+    const { host, state } = makeHost({ fail: 'hang' });
+    const service = new DshChatService(host, conf(), logger);
+
+    const pending = service.chat({ message: '慢问题', conversationId: 'bridge:1' })
+      .catch(() => undefined);
+    await vi.waitFor(() => {
+      expect(state.created).toHaveLength(1);
+      expect(state.created[0].agent.followup).toHaveBeenCalled();
+    });
+
+    service.cancel('bridge:1', '模式切换');
+    expect(state.created[0].agent.cancel).toHaveBeenCalledWith({
+      kind: 'hook',
+      reason: '模式切换',
+    });
+
+    service.cancelAll('全部停止');
+    expect(state.created[0].agent.cancel).toHaveBeenCalledWith({
+      kind: 'hook',
+      reason: '全部停止',
+    });
+    await pending;
+    await service.close();
+  });
+
+  it('rejects queued turns after a cancel', async () => {
+    const { host, state } = makeHost({ fail: 'hang' });
+    const service = new DshChatService(host, conf(), logger);
+
+    const first = service.chat({ message: 'a', conversationId: 'bridge:queue' })
+      .catch((err) => err);
+    const second = service.chat({ message: 'b', conversationId: 'bridge:queue' })
+      .catch((err) => err);
+    await vi.waitFor(() => {
+      expect(state.created).toHaveLength(1);
+      expect(state.created[0].agent.followup).toHaveBeenCalled();
+    });
+
+    service.cancel('bridge:queue', '模式切换');
+    const firstError = await first;
+    const secondError = await second;
+
+    expect(firstError).toBeInstanceOf(Error);
+    expect(secondError).toBeInstanceOf(Error);
+    expect(String(secondError)).toContain('中断');
+    expect(state.created).toHaveLength(1);
+    await service.close();
   });
 
   it('keeps the safe policy scoped to its own bridge conversation', async () => {

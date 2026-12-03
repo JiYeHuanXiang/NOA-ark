@@ -117,24 +117,57 @@ export function apply(ctx: DshPluginContext, rawConfig?: unknown): void {
   const ai = new DshChatService(host, normalized.config.dshChat, logger);
   let runner: ModeRunner | undefined;
   let disposed = false;
+  let mountGeneration = 0;
+  let mountQueue: Promise<void> = Promise.resolve();
 
-  const mount = (next: NormalizedDshConfig): void => {
-    runner?.stop();
-    runner = undefined;
-    if (disposed) return;
-    runner = next.mode === 'bridge'
-      ? new BridgeRunner(next, logger, ai)
-      : new ArkRunner(next, logger, ai);
-    void runner.start();
+  const enqueueMount = (): void => {
+    const generation = ++mountGeneration;
+    mountQueue = mountQueue
+      .catch(() => undefined)
+      .then(async () => {
+        const previous = runner;
+        runner = undefined;
+        if (previous !== undefined) {
+          try {
+            await previous.stop();
+          } catch (err) {
+            logger.warn(`停止旧运行模式失败：${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+        if (disposed || generation !== mountGeneration) return;
+        const latest = normalized;
+        const nextRunner = latest.mode === 'bridge'
+          ? new BridgeRunner(latest, logger, ai)
+          : new ArkRunner(latest, logger, ai);
+        runner = nextRunner;
+        try {
+          await nextRunner.start();
+        } catch (err) {
+          logger.error(`启动 ${latest.mode} 模式失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+      })
+      .catch((err) => {
+        logger.error(`运行模式切换失败：${err instanceof Error ? err.message : String(err)}`);
+      });
   };
 
   ctx.effect?.(() => {
     return () => {
       disposed = true;
-      runner?.stop();
-      runner = undefined;
-      void ai.close();
-      logger.info('已卸载 noa-ark');
+      mountGeneration += 1;
+      ai.cancelAll?.('插件已卸载，连接中断');
+      void (async () => {
+        await mountQueue.catch(() => undefined);
+        const current = runner;
+        runner = undefined;
+        try {
+          await current?.stop();
+        } catch (err) {
+          logger.warn(`停止运行模式失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+        await ai.close();
+        logger.info('已卸载 noa-ark');
+      })();
     };
   }, 'noa-ark.lifecycle');
 
@@ -146,19 +179,20 @@ export function apply(ctx: DshPluginContext, rawConfig?: unknown): void {
     ai.setConfig(next.config.dshChat);
     if (next.mode !== previous.mode) {
       logger.info(`运行模式已切换：${previous.mode} → ${next.mode}`);
-      mount(next);
+      ai.cancelAll?.('运行模式已切换，连接中断');
+      enqueueMount();
       return;
     }
     runner?.applyConfig(next);
   });
 
-  mount(normalized);
+  enqueueMount();
 }
 
 interface ModeRunner {
   start(): void | Promise<void>;
   applyConfig(next: NormalizedDshConfig): void;
-  stop(): void;
+  stop(): void | Promise<void>;
 }
 
 class ArkRunner implements ModeRunner {
@@ -203,12 +237,12 @@ class ArkRunner implements ModeRunner {
     this.runtime.applyTakeover(next.takeover);
   }
 
-  stop(): void {
-    if (this.stopped) return;
+  stop(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
     this.stopped = true;
     this.handle?.uninstall();
     this.handle = undefined;
-    void this.runtime.close({ disposeAi: false });
+    return this.runtime.close({ disposeAi: false });
   }
 }
 
@@ -239,9 +273,10 @@ class BridgeRunner implements ModeRunner {
     this.service?.applyConfig(next.config);
   }
 
-  stop(): void {
-    this.service?.close();
+  stop(): Promise<void> {
+    const service = this.service;
     this.service = undefined;
+    return service?.close() ?? Promise.resolve();
   }
 }
 

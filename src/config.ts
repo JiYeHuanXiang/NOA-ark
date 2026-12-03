@@ -23,6 +23,8 @@ export interface BridgeConf {
 
   safeMode: boolean;
   safeReply: string;
+
+  interruptNotice: string;
 }
 
 export interface OneBotConf {
@@ -142,6 +144,7 @@ export const DEFAULT_CONFIG: NoaConfig = {
     groupReply: 'mention',
     safeMode: false,
     safeReply: '',
+    interruptNotice: 'Bridge 连接已中断，当前对话已终止。',
   },
   intents: 0,
   dailyLimitPerPeer: 1000,
@@ -240,6 +243,9 @@ export function validateConfig(config: NoaConfig): string[] {
   if (bridge === undefined || typeof bridge.safeReply !== 'string') {
     warnings.push('bridge.safeReply 必须是字符串');
   }
+  if (bridge === undefined || typeof bridge.interruptNotice !== 'string') {
+    warnings.push('bridge.interruptNotice 必须是字符串');
+  }
   if (!Number.isInteger(config.intents) || config.intents < 0) {
     warnings.push('intents 必须是 >=0 的整数（0 表示自动）');
   }
@@ -334,6 +340,9 @@ function normalize(config: NoaConfig): NoaConfig {
   }
   if (typeof config.bridge.safeMode !== 'boolean') config.bridge.safeMode = false;
   if (typeof config.bridge.safeReply !== 'string') config.bridge.safeReply = '';
+  if (typeof config.bridge.interruptNotice !== 'string') {
+    config.bridge.interruptNotice = DEFAULT_CONFIG.bridge.interruptNotice;
+  }
   if (!Number.isInteger(config.intents) || config.intents < 0) config.intents = 0;
   if (typeof config.onebot !== 'object' || config.onebot === null) {
     config.onebot = { ...DEFAULT_CONFIG.onebot };

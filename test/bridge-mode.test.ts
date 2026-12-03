@@ -8,7 +8,11 @@ import {
   isBotMentioned,
   planBridgeReply,
 } from '../src/dsh/bridge-mode.js';
-import type { NoaAiChat, NoaAiChatRequest } from '../src/noa/router.js';
+import type {
+  NoaAiChat,
+  NoaAiChatRequest,
+  NoaAiChatResult,
+} from '../src/noa/router.js';
 import type { Logger } from '../src/types.js';
 
 const logger: Logger = {
@@ -183,7 +187,7 @@ describe('BridgeModeService forward WS', () => {
     actions.length = 0;
   });
 
-  async function startServer(): Promise<string> {
+  async function startServer(respond = true): Promise<string> {
     server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     await new Promise<void>((resolve) => server!.once('listening', () => resolve()));
     server.on('connection', (ws) => {
@@ -192,16 +196,48 @@ describe('BridgeModeService forward WS', () => {
       ws.on('message', (raw) => {
         const frame = JSON.parse(String(raw)) as Record<string, unknown>;
         actions.push(frame);
-        ws.send(JSON.stringify({
-          status: 'ok',
-          retcode: 0,
-          data: { message_id: 1 },
-          echo: frame.echo,
-        }));
+        if (respond) {
+          ws.send(JSON.stringify({
+            status: 'ok',
+            retcode: 0,
+            data: { message_id: 1 },
+            echo: frame.echo,
+          }));
+        }
       });
     });
     const address = server.address() as AddressInfo;
     return `ws://127.0.0.1:${address.port}`;
+  }
+
+  function pendingAi(): NoaAiChat & {
+    calls: NoaAiChatRequest[];
+    cancels: Array<{ conversationId: string; reason?: string }>;
+    resolve(reply: string): void;
+  } {
+    let settle: ((result: NoaAiChatResult) => void) | undefined;
+    const calls: NoaAiChatRequest[] = [];
+    const cancels: Array<{ conversationId: string; reason?: string }> = [];
+    return {
+      calls,
+      cancels,
+      chat: (request) => {
+        calls.push(request);
+        return new Promise<NoaAiChatResult>((resolve) => {
+          settle = resolve;
+        });
+      },
+      cancel: (conversationId, reason) => {
+        cancels.push({ conversationId, reason });
+      },
+      resolve: (reply) => {
+        settle?.({
+          reply,
+          conversationId: calls[0]?.conversationId ?? 'pending',
+          restricted: true,
+        });
+      },
+    };
   }
 
   function scriptedAi(verdict: 'SAFE' | 'UNSAFE' | 'ERROR', answer = 'answer') {
@@ -383,5 +419,87 @@ describe('BridgeModeService forward WS', () => {
     socket!.send(JSON.stringify(privateEvent('hello')));
     await waitFor(() => actions.length > 0);
     expect(ai.requests).toEqual(['hello']);
+  });
+
+  it('cancels the in-flight AI and sends an interrupt notice on close', async () => {
+    const url = await startServer();
+    const ai = pendingAi();
+    service = new BridgeModeService({
+      config: parseConfig({
+        bridge: {
+          wsUrl: url,
+          safeMode: false,
+          interruptNotice: '连接已中断',
+        },
+      }),
+      logger,
+      assistant: ai,
+    });
+    service.start();
+    await waitFor(() => socket !== undefined && socket.readyState === WebSocket.OPEN);
+
+    socket!.send(JSON.stringify(privateEvent('慢问题')));
+    await waitFor(() => ai.calls.length > 0);
+
+    await service.close();
+
+    expect(ai.cancels).toHaveLength(1);
+    expect(ai.cancels[0].conversationId).toBe('bridge:30001:private:40001');
+    expect(ai.cancels[0].reason).toContain('连接中断');
+    expect(actions).toHaveLength(1);
+    expect(actionText(actions[0])).toBe('连接已中断');
+
+    ai.resolve('迟到的回答');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(actions).toHaveLength(1);
+  });
+
+  it('closes without a notice when interruptNotice is empty', async () => {
+    const url = await startServer();
+    const ai = pendingAi();
+    service = new BridgeModeService({
+      config: parseConfig({
+        bridge: { wsUrl: url, safeMode: false, interruptNotice: '' },
+      }),
+      logger,
+      assistant: ai,
+    });
+    service.start();
+    await waitFor(() => socket !== undefined && socket.readyState === WebSocket.OPEN);
+
+    socket!.send(JSON.stringify(privateEvent('慢问题')));
+    await waitFor(() => ai.calls.length > 0);
+
+    await service.close();
+    expect(ai.cancels).toHaveLength(1);
+    expect(actions).toEqual([]);
+
+    ai.resolve('迟到的回答');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(actions).toEqual([]);
+  });
+
+  it('rejects a pending action and closes promptly', async () => {
+    const url = await startServer(false);
+    const ai = fakeAi();
+    service = new BridgeModeService({
+      config: parseConfig({
+        bridge: { wsUrl: url, safeMode: false, interruptNotice: '' },
+      }),
+      logger,
+      assistant: ai,
+    });
+    service.start();
+    await waitFor(() => socket !== undefined && socket.readyState === WebSocket.OPEN);
+
+    socket!.send(JSON.stringify(privateEvent('hello')));
+    await waitFor(() => actions.length > 0);
+
+    const outcome = await Promise.race([
+      service.close().then(() => 'closed'),
+      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 2000)),
+    ]);
+    expect(outcome).toBe('closed');
+    expect(actions[0].action).toBe('send_private_msg');
   });
 });

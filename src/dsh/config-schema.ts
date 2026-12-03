@@ -68,6 +68,10 @@ const BridgeSchema = Schema.object({
     .default('')
     .volatile()
     .description('安全模式拒绝时回复的文本；留空表示忽略该消息'),
+  interruptNotice: Schema.string()
+    .default('Bridge 连接已中断，当前对话已终止。')
+    .volatile()
+    .description('切换模式、修改连接配置或停止 Bridge 时发送给外部平台的提示语；留空表示不发送'),
 });
 
 const TakeoverSchema = Schema.object({

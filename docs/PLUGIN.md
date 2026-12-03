@@ -22,7 +22,7 @@ Open **Settings → NOA Ark** in dsh Desktop, or click **Configure** on the comp
 - Ark mode: OneBot service enable, WS mode (forward / reverse / both), forward port and path, reverse URLs.
 - Ark mode: reply isolation `auto` / `always` / `off`.
 - Ark mode: dsh AI chat — allow `noa_dsh_chat`, and restrict the AI to chat-only replies.
-- Bridge mode: connection mode (`forward` / `reverse` / `both`), forward WS URL, reverse listen port and path, group reply policy (`mention` / `all` / `off`), safe mode and its rejection reply.
+- Bridge mode: connection mode (`forward` / `reverse` / `both`), forward WS URL, reverse listen port and path, group reply policy (`mention` / `all` / `off`), safe mode and its rejection reply, and the interrupt notice sent when switching modes, changing connection settings, or stopping the bridge.
 
 The access token is intentionally not echoed in the form; set `onebot.accessToken` (Ark) or `bridge.accessToken` (Bridge) in the profile patch if you need authentication. Other keys (`takeover.appId`, `takeover.autoAckInteraction`, `noa.ext.*`) remain in the profile `cordis.patch.yml`.
 
@@ -60,6 +60,12 @@ Bridge mode does not take over dsh-qqbot. It connects to an external OneBot plat
 - Classification failures, timeouts, or unparseable output fail closed (reject). The classifier itself has all tools denied and runs in a one-shot conversation.
 - Safe mode adds one extra AI call per message. With safe mode off, `dshChat.restrictTools` decides whether to allow only chat (default) or full tools.
 
+When switching modes, changing Bridge connection settings, or stopping Bridge:
+
+- In-flight AI turns (including the safety classifier) and queued follow-up turns are cancelled immediately, so an old reply is not generated and then discarded;
+- The source private chat/group receives `bridge.interruptNotice` (default: “Bridge 连接已中断，当前对话已终止。”); leave it empty to only close the connection;
+- Notice delivery waits at most 1.5 seconds, then the forward/reverse WS is closed. A mode switch waits for the old connection to finish shutting down before starting the new mode.
+
 For a local test, run `python tools/fake-onebot/fake_onebot.py` (console at `http://127.0.0.1:8899`). Forward WS is `ws://127.0.0.1:5701`; for reverse, point the fake platform's reverse WS at `ws://127.0.0.1:6700/ws` and select Bridge → reverse or both.
 
 ## Using it
@@ -84,6 +90,7 @@ For a local test, run `python tools/fake-onebot/fake_onebot.py` (console at `htt
 - Bridge mode supports OneBot v11 WS only (forward client or reverse server); it does not expose an HTTP API or the Ark OneBot server.
 - Bridge mode sends plain text only; inbound non-text content (images, records, CQ codes) is ignored.
 - Safe-mode classification is AI-based rather than a deterministic rule; the hard boundary is the `safe` tool policy. Classification failures always reject.
+- Switching modes, changing Bridge connection settings, or unloading the plugin cancels in-flight AI turns created by this plugin; Ark-side external OneBot clients see the connection close.
 - Changes to files on disk require a restart of dsh. Volatile settings in the form (run mode, OneBot binding, isolation, Bridge connection mode and safe mode, dsh AI switches) apply without restarting.
 - A `file:` installation pins the packaged snapshot. Rebuild and reinstall to pick up repository changes.
 - Unreleased dsh-qqbot changes (toward 0.6) and `@tencent-connect/qqbot-nodejs` 1.0.6 / 1.1.0 have not been verified.

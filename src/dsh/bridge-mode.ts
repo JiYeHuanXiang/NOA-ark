@@ -30,6 +30,14 @@ export interface BridgeReplyPlan {
   params: Record<string, unknown>;
 }
 
+interface InFlightReply {
+  readonly token: number;
+  readonly peer: UpstreamPeer;
+  readonly plan: BridgeReplyPlan;
+  readonly conversationId: string;
+  finished: boolean;
+}
+
 export interface BridgeModeOptions {
   config: NoaConfig;
   logger: Logger;
@@ -48,6 +56,8 @@ export class BridgeModeService {
   private closed = false;
   private generation = 0;
   private restartQueue: Promise<void> = Promise.resolve();
+  private readonly inflight = new Map<number, InFlightReply>();
+  private inflightSeq = 0;
 
   constructor(private readonly options: BridgeModeOptions) {
     this.conf = options.config;
@@ -76,15 +86,22 @@ export class BridgeModeService {
     }
   }
 
-  close(): void {
+  async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     this.generation += 1;
+    await this.interruptInflight('Bridge 模式已切换，连接中断');
     this.client?.close();
     this.client = undefined;
     const server = this.server;
     this.server = undefined;
-    if (server !== undefined) void server.close();
+    if (server !== undefined) {
+      try {
+        await server.close();
+      } catch (err) {
+        this.options.logger.warn(`关闭 Bridge 反向 WS 失败：${errorText(err)}`);
+      }
+    }
   }
 
   private restartUpstream(): void {
@@ -98,6 +115,7 @@ export class BridgeModeService {
   }
 
   private async applyUpstream(generation: number): Promise<void> {
+    if (!this.closed) await this.interruptInflight('Bridge 连接已中断，当前对话已终止');
     this.client?.close();
     this.client = undefined;
     const previousServer = this.server;
@@ -160,12 +178,22 @@ export class BridgeModeService {
     // 安全模式只作用于本类接收的 Bridge 入站消息；dsh 本体会话不经过这里。
     const safeMode = this.conf.bridge.safeMode;
     const safeReply = this.conf.bridge.safeReply;
+    const entry: InFlightReply = {
+      token: ++this.inflightSeq,
+      peer,
+      plan,
+      conversationId: plan.conversationId,
+      finished: false,
+    };
+    this.inflight.set(entry.token, entry);
     try {
       if (safeMode) {
         const verdict = await this.classify(plan.text);
+        if (this.closed) return;
         if (verdict === 'unsafe') {
           this.options.logger.info(`安全模式拒绝一条消息（${plan.conversationId}）`);
           await this.sendReply(peer, plan, safeReply);
+          entry.finished = true;
           return;
         }
       }
@@ -177,10 +205,52 @@ export class BridgeModeService {
         conversationId: plan.conversationId,
         toolPolicy: policy,
       });
+      if (this.closed) return;
       await this.sendReply(peer, plan, result.reply);
+      entry.finished = true;
     } catch (err) {
       this.options.logger.warn(`Bridge 回复失败：${errorText(err)}`);
+    } finally {
+      this.inflight.delete(entry.token);
     }
+  }
+
+  private async interruptInflight(reason: string): Promise<void> {
+    const interrupted = [...this.inflight.values()].filter((item) => !item.finished);
+    this.inflight.clear();
+    for (const item of interrupted) {
+      this.options.assistant.cancel?.(item.conversationId, reason);
+    }
+    await this.sendInterruptNotices(interrupted);
+  }
+
+  private async sendInterruptNotices(items: InFlightReply[]): Promise<void> {
+    const notice = this.conf.bridge.interruptNotice.trim();
+    if (notice === '' || items.length === 0) return;
+    const sent = new Set<string>();
+    const tasks: Array<Promise<void>> = [];
+    for (const item of items) {
+      if (item.finished) continue;
+      const key = `${item.peer.id}\u0000${item.plan.action}\u0000${JSON.stringify(item.plan.params)}`;
+      if (sent.has(key)) continue;
+      sent.add(key);
+      tasks.push(
+        withTimeout(
+          item.peer.call(item.plan.action, {
+            ...item.plan.params,
+            message: [{ type: 'text', data: { text: notice } }],
+          }),
+          1500,
+          '中断提示发送超时',
+        ).then(
+          () => undefined,
+          (err) => {
+            this.options.logger.debug(`中断提示发送失败：${errorText(err)}`);
+          },
+        ),
+      );
+    }
+    await Promise.all(tasks);
   }
 
   private async classify(text: string): Promise<'safe' | 'unsafe'> {
@@ -322,6 +392,23 @@ function idText(value: number | string | undefined): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    timer.unref?.();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 function errorText(err: unknown): string {
