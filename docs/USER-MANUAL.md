@@ -1,7 +1,7 @@
 # NOA-onebot 使用手册（动作与能力）
 
 > 对应实现：`src/onebot/actions.ts`（动作）、`src/onebot/events.ts`（事件）、`src/noa/*`（noa/1 扩展）、`src/onebot/server.ts` / `reverse.ts`（通信）。
-> 版本：0.1.9。
+> 版本：0.1.10。
 > 本手册描述**当前实现**（快照时间：2026-11-15）；`noa_*` 扩展已实现但默认关闭，见 §5.7。
 
 ---
@@ -208,7 +208,7 @@ OneBot v11 标准动作共 38 个：19 个可用、3 个受限/占位、16 个�
 
 ```jsonc
 // data: {
-//   "app_name": "noa-ark", "app_version": "0.1.9", "protocol_version": "v11",
+//   "app_name": "noa-ark", "app_version": "0.1.10", "protocol_version": "v11",
 //   "id_mode": "mapped",
 //   "noa_ext_version": "noa/1",
 //   "noa_ext": ["markdown", "keyboard"]

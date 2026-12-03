@@ -9,6 +9,10 @@
 - 回复隔离：开启后 dsh agent 暂停处理入站消息，避免 dsh 与外接 OneBot 程序同时回复。
 - 可选 `noa/1` 扩展动作：markdown、键盘、图文卡片、流式、群管理、素材、`noa_dsh_chat` 等。
 
+## 兼容性
+
+目标宿主为 dsh `0.2.2-rc.5`、`@tencent-connect/dsh-qqbot` `0.5.5`、`@tencent-connect/qqbot-nodejs` `1.0.5`；本版本按该宿主的插件契约核对。包的 `engines.dsh` 为 `>=0.2.2-rc.5 <0.2.3-0`，dsh 安装与启动时据此检查；宿主、dsh-qqbot 或 QQ Bot SDK 升级后需重新验收接管层。
+
 ## 设置页
 
 在 dsh Desktop 打开「设置 → NOA 方舟」即可进入设置表单；也可以从「插件管理 → noa-ark」的组件行点击「配置」进入同一个表单。
@@ -39,6 +43,7 @@
 - 必须由 dsh-qqbot 维持 QQ 连接；本包不会另开第二条 QQ 连接。
 - 修改磁盘文件后需要重启 dsh；设置页中的易变字段（OneBot 绑定、隔离、dsh AI 开关）保存后即时生效。
 - 用 `file:` 安装会固定当前打包快照；仓库更新后需重新打包并重装。
+- `@tencent-connect/dsh-qqbot` 的未发布改动（0.6 方向）与 `@tencent-connect/qqbot-nodejs` 1.0.6 / 1.1.0 尚未验证。
 - OneBot 监听只绑定 `127.0.0.1`；对公网暴露需自行加反向代理与鉴权。
 
 本包随附本页及其中文版作为插件说明。

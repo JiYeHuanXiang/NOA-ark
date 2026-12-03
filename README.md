@@ -2,7 +2,7 @@
 
 把 **QQ 官方机器人开放平台**（`api.bot.qq.com`，v2 WSS + REST）翻译成 **[OneBot v11](https://github.com/botuniverse/onebot-11)** 的独立适配器，让 go-cqhttp 时代的旧 OneBot 程序（NoneBot、Koishi、zerobot 插件等）可以像连接 NapCat / go-cqhttp 一样继续运行。
 
-> 状态：`0.1.9`，早期版本。只使用 QQ 官方开放平台能力；不做 QQ 客户端协议逆向、不模拟客户端登录、不碰非官方通道。平台不支持或本适配器未接线的动作会**明确失败**，不会静默成功。
+> 状态：`0.1.10`，早期版本。只使用 QQ 官方开放平台能力；不做 QQ 客户端协议逆向、不模拟客户端登录、不碰非官方通道。平台不支持或本适配器未接线的动作会**明确失败**，不会静默成功。
 
 ```
 QQ 用户
@@ -194,6 +194,8 @@ npm start
 - OneBot 动作走官方 REST，复用运行中 QQBot 的凭据；
 - 对外提供 OneBot 正向 / 反向 WS。
 
+目标宿主组合：dsh `0.2.2-rc.5` + `@tencent-connect/dsh-qqbot` `0.5.5` + `@tencent-connect/qqbot-nodejs` `1.0.5`。`package.json` 的 `engines.dsh` 声明为 `>=0.2.2-rc.5 <0.2.3-0`，dsh 安装与启动时会按它检查兼容性；dsh-qqbot 或 QQ Bot SDK 升级后需要重新验收接管层。
+
 默认 `takeover.isolation: auto`：**有 OneBot 客户端在线时，dsh-qqbot 暂停处理入站消息**（包括斜杠命令与 typing），避免 dsh 与外接 OneBot 程序同时回复；客户端全部断开后 dsh 自动恢复。`auto` 需要至少一个 OneBot 客户端保持连接；桥启动时的第一条消息可能仍由 dsh 处理。
 
 隔离生效时，QQ 消息只到外接 OneBot 程序，dsh AI 不会看到它。需要由 dsh AI 回答时，外接程序调用 `noa_dsh_chat`（`dshChat.enable=true`）拿回文本回复，再自行发送。`dshChat.restrictTools`（默认 `true`）是限制开关：开启时 AI 只能对话，任何读文件 / 写文件 / 命令 / 子代理等工具调用都会被拒绝；关闭后 AI 拥有 dsh 完整工具权限。OneBot 服务开关、回复隔离（`auto`/`always`/`off`）与 `dshChat` 开关都在「设置 → NOA 方舟」页（或「插件管理 → noa-ark → 配置」）可热切换。
@@ -254,6 +256,7 @@ docs/                  用户手册与插件说明
 
 - `noa/1` 灰度能力（菜单 / 面板 / 群管理 / 素材 / 流式）的真机验证；全员禁言端点真机确认。
 - 更多群管理接口。
+- dsh-qqbot master 的未发布改动（0.6 方向）与 `@tencent-connect/qqbot-nodejs` 1.0.6 / 1.1.0 尚未验证。
 
 欢迎提交 issue / PR。
 

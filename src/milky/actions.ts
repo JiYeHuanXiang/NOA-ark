@@ -5,6 +5,7 @@ import {
   type MilkySegment,
 } from '../core/segments.js';
 import type { MessageCacheLike, MessageSender } from '../onebot/actions.js';
+import { VERSION } from '../version.js';
 
 export interface MilkyResponse {
   status: 'ok' | 'failed';
@@ -24,7 +25,7 @@ export interface MilkyDeps {
 
 const IMPL_INFO = {
   impl_name: 'noa-ark',
-  impl_version: '0.1.9',
+  impl_version: VERSION,
   qq_protocol_version: 'v2',
   qq_protocol_type: 'windows',
   milky_version: '1.3',

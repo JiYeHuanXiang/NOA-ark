@@ -9,6 +9,10 @@ Exposes a QQ official bot (QQ Open Platform) as OneBot v11, either as a standalo
 - Reply isolation: when enabled, the dsh agent pauses inbound handling so dsh and an external OneBot program do not both answer.
 - Optional `noa/1` extension actions (markdown, keyboard, cards, stream, group management, media, `noa_dsh_chat`).
 
+## Compatibility
+
+Target host: dsh `0.2.2-rc.5`, `@tencent-connect/dsh-qqbot` `0.5.5`, and `@tencent-connect/qqbot-nodejs` `1.0.5`; this release was checked against that host's plugin contracts. The package declares `engines.dsh` as `>=0.2.2-rc.5 <0.2.3-0`; dsh checks it on install and startup. Re-verify the takeover layer after upgrading the host, dsh-qqbot, or the QQ Bot SDK.
+
 ## Settings
 
 Open **Settings → NOA Ark** in dsh Desktop, or click **Configure** on the component row under **Plugins → noa-ark**; both open the same form.
@@ -39,6 +43,7 @@ Isolation never changes the OneBot event stream. It only suppresses the dsh-qqbo
 - dsh-qqbot must be running; this bundle does not open a second QQ connection.
 - Changes to files on disk require a restart of dsh. Volatile settings in the form (OneBot binding, isolation, dsh AI switches) apply without restarting.
 - A `file:` installation pins the packaged snapshot. Rebuild and reinstall to pick up repository changes.
+- Unreleased dsh-qqbot changes (toward 0.6) and `@tencent-connect/qqbot-nodejs` 1.0.6 / 1.1.0 have not been verified.
 - The OneBot listener binds `127.0.0.1` only. Exposing it publicly requires a reverse proxy and authentication.
 
 This page and its Chinese translation are the plugin documentation shipped with the package.

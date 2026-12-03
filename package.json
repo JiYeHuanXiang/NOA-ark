@@ -1,6 +1,6 @@
 {
   "name": "noa-ark",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "private": true,
   "description": "NOA Ark — QQ official bot platform to OneBot v11 adapter",
   "license": "AGPL-3.0-or-later",
@@ -21,6 +21,7 @@
   },
   "files": [
     "dist",
+    "!dist/packages",
     "bin",
     "client.js",
     "cordis.patch.yml",
@@ -38,7 +39,8 @@
     "doctor": "node bin/noa.mjs doctor"
   },
   "engines": {
-    "node": ">=20.3.0"
+    "node": ">=20.3.0",
+    "dsh": ">=0.2.2-rc.5 <0.2.3-0"
   },
   "dsh": {
     "bundle": {

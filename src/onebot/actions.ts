@@ -12,6 +12,7 @@ import {
 import { enabledNoaExt, type NoaConf } from '../config.js';
 import type { NoaActionRouter } from '../noa/router.js';
 import type { OfficialScope } from '../types.js';
+import { VERSION } from '../version.js';
 
 export interface OneBotResponse {
   status: 'ok' | 'failed' | 'async';
@@ -221,7 +222,7 @@ export class OneBotActionRouter {
         const noaExt = this.deps.noaConf === undefined ? [] : enabledNoaExt(this.deps.noaConf.ext);
         return this.ok(echoValue, {
           app_name: 'noa-ark',
-          app_version: '0.1.9',
+          app_version: VERSION,
           protocol_version: 'v11',
           id_mode: this.deps.idMode,
           noa_ext_version: 'noa/1',
