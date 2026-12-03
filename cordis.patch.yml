@@ -3,15 +3,19 @@
 # 通过 `dsh plugin --profile <name> add link:<this repo>` 安装后，
 # dsh 启动时会插入 noa-ark 行。
 #
-# 工作方式：旁路已安装的 @tencent-connect/dsh-qqbot 的 QQBot 实例，
-# 用同一凭据对外提供 OneBot v11 正向/反向 WebSocket。
+# 两种运行模式（mode）：
+# - ark（默认）：旁路已安装的 @tencent-connect/dsh-qqbot 的 QQBot 实例，
+#   用同一凭据对外提供 OneBot v11 正向/反向 WebSocket。
+# - bridge：作为 OneBot v11 客户端拨入外部平台（NapCat / go-cqhttp / 假平台），
+#   把私聊与被 @ 群消息交给 dsh AI，并把回复发回外部平台。
 #
-# 回复隔离：默认 auto —— 有 OneBot 客户端在线时，dsh-qqbot 不处理入站消息，
+# 回复隔离（仅 ark）：默认 auto —— 有 OneBot 客户端在线时，dsh-qqbot 不处理入站消息，
 # 避免 dsh 与外接 OneBot 程序同时回复。takeover.isolation 可选 auto/always/off。
 - insert:
     - id: noa-ark
       name: 'noa-ark'
       config:
+        mode: ark
         idMode: mapped
         passiveOverflow: fail
         onebot:
@@ -21,6 +25,20 @@
           wsPort: 7791
           wsPath: /ws
           reverseUrls: []
+        bridge:
+          # forward=dsh 拨入外部平台；reverse=外部平台拨入 dsh；both=两者。
+          mode: forward
+          # 正向 WS 地址；默认值与本地 tools/fake-onebot（不提交）联调端口一致。
+          wsUrl: 'ws://127.0.0.1:5701'
+          # 反向 WS 监听（仅本机）；0 表示随机端口。
+          reversePort: 6700
+          reversePath: /ws
+          accessToken: ''
+          groupReply: mention
+          # 安全模式（默认关闭）：只允许联网查询与知识库回复，拒绝本地文件/命令类输入。
+          safeMode: false
+          # 安全模式拒绝回复语；留空表示忽略被拒绝的消息。
+          safeReply: ''
         takeover:
           appId: ''
           autoAckInteraction: false

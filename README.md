@@ -2,7 +2,7 @@
 
 把 **QQ 官方机器人开放平台**（`api.bot.qq.com`，v2 WSS + REST）翻译成 **[OneBot v11](https://github.com/botuniverse/onebot-11)** 的独立适配器，让 go-cqhttp 时代的旧 OneBot 程序（NoneBot、Koishi、zerobot 插件等）可以像连接 NapCat / go-cqhttp 一样继续运行。
 
-> 状态：`0.1.10`，早期版本。只使用 QQ 官方开放平台能力；不做 QQ 客户端协议逆向、不模拟客户端登录、不碰非官方通道。平台不支持或本适配器未接线的动作会**明确失败**，不会静默成功。
+> 状态：`0.2.0`，早期版本。Ark 模式只使用 QQ 官方开放平台能力；Bridge 模式只做标准 OneBot v11 客户端接入，由用户自备外部 OneBot 平台。不做 QQ 客户端协议逆向、不模拟客户端登录。平台不支持或本适配器未接线的动作会**明确失败**，不会静默成功。
 
 ```
 QQ 用户
@@ -23,7 +23,7 @@ noa-ark
 - **富媒体**：公网 URL、≤5MB 本地文件 / `base64://` 直传，>5MB 自动分片上传（官方硬上限 200MB）；入站图片/语音可缓存为本地文件。
 - **群成员**：列表、详情、移除成员（官方白名单接口，底层为批量接口）。
 - **可选扩展 `noa/1`**：markdown（含模板/素材图片）、内嵌键盘、图文卡片、互动事件、菜单/面板读写、入群申请与自动审批、群管理（禁言/黑名单/群状态）、单聊流式、互动召回、分享链接与补充通知事件。
-- **dsh 组合包**：可作为 DeepSeek Harness 插件加载，接管已运行的 `dsh-qqbot`，对外提供 OneBot 正/反向 WS，并与 dsh 做回复隔离。
+- **dsh 组合包**：可作为 DeepSeek Harness 插件加载。Ark 模式接管已运行的 `dsh-qqbot`，对外提供 OneBot 正/反向 WS 并与 dsh 做回复隔离；Bridge 模式作为 OneBot v11 客户端接入外部平台，由 dsh AI 回复消息。
 
 ## 快速开始
 
@@ -200,6 +200,39 @@ npm start
 
 隔离生效时，QQ 消息只到外接 OneBot 程序，dsh AI 不会看到它。需要由 dsh AI 回答时，外接程序调用 `noa_dsh_chat`（`dshChat.enable=true`）拿回文本回复，再自行发送。`dshChat.restrictTools`（默认 `true`）是限制开关：开启时 AI 只能对话，任何读文件 / 写文件 / 命令 / 子代理等工具调用都会被拒绝；关闭后 AI 拥有 dsh 完整工具权限。OneBot 服务开关、回复隔离（`auto`/`always`/`off`）与 `dshChat` 开关都在「设置 → NOA 方舟」页（或「插件管理 → noa-ark → 配置」）可热切换。
 
+### Bridge 模式：dsh 接入外部 OneBot 平台
+
+把设置页的「运行模式」切到 **Bridge** 后，noa-ark 不再接管 dsh-qqbot，而是作为 OneBot v11 客户端接入外部平台：
+
+- 连接方式 `bridge.mode`：
+  - `forward`（默认）：dsh 主动拨入外部平台的正向 WS（`bridge.wsUrl`，默认 `ws://127.0.0.1:5701`，与本地 `tools/fake-onebot` 的端口一致）；
+  - `reverse`：dsh 在本机监听（`bridge.reversePort` / `bridge.reversePath`，默认 `6700` / `/ws`），由外部平台拨入；
+  - `both`：两者同时启用；事件从哪条连接来，回复就从哪条连接发回。
+- 私聊消息，以及群里 @ 机器人 的消息，会交给 dsh AI 生成回复；
+- 回复通过来源连接调用 `send_private_msg` / `send_group_msg` 发回纯文本；
+- 群聊策略 `bridge.groupReply`：`mention`（默认，仅被 @ 时回复）/ `all` / `off`；
+- 安全模式 `bridge.safeMode`（默认关闭，可在设置页开启；仅作用于 Bridge 入站消息，不影响 dsh 本体会话）：
+  - 每条消息先由 dsh 判断是否包含本地执行指令；判定为 `UNSAFE` 时固定拒绝；
+  - 拒绝时发送 `bridge.safeReply`，留空表示忽略该消息、不回复；
+  - AI 工具策略只允许 `web_search` / `web_fetch` 与知识库回复，禁止读取/写入/修改/执行本地文件与命令；
+  - 分类失败或结果无法解析时按拒绝处理（fail closed）；
+  - 安全模式会额外增加一次 AI 分类调用；关闭后由 `dshChat.restrictTools` 决定是否只允许对话；
+- `user_id == self_id` 的自身消息会被忽略，避免回复回环；
+- 外部平台的鉴权令牌放在 `bridge.accessToken`（正向与反向共用），设置页不回显。
+
+Bridge 模式不会开放 Ark 的 OneBot 服务端，也不会加载 dsh-qqbot 接管层；反向模式只接受你要桥接的那个外部平台拨入。切换模式即时生效，无需重启 dsh。
+
+```bash
+# 联调：先启动本地的假 OneBot 平台（纯 Python 标准库）
+# tools/fake-onebot 未纳入版本库，可从 stella 的 mock-onebot 同步
+python tools/fake-onebot/fake_onebot.py
+# 控制台 http://127.0.0.1:8899，正向 WS ws://127.0.0.1:5701
+```
+
+正向联调：在设置页选择 Bridge → forward，地址填 `ws://127.0.0.1:5701`，再从假平台控制台注入一条私聊或被 @ 的群聊消息即可看到 dsh 回复。
+
+反向联调：在设置页选择 Bridge → reverse，监听端口保持 `6700`；把假平台的「反向WS」地址设为 `ws://127.0.0.1:6700/ws`（控制台设置或 `tools/fake-onebot/config.json` 的 `reverse_ws`），假平台会自动拨入并推送事件。
+
 ```bash
 npm run build
 dsh plugin --profile <profile> add link:/absolute/path/to/noa-ark
@@ -220,7 +253,7 @@ npm run build
 npm run doctor    # 检查配置、凭据与数据目录
 ```
 
-测试覆盖协议转换、伪号映射、被动窗口、主动配额、动作路由、事件映射、富媒体、群成员白名单、媒体缓存、`noa/1`、dsh 接管与端到端链路。
+测试覆盖协议转换、伪号映射、被动窗口、主动配额、动作路由、事件映射、富媒体、群成员白名单、媒体缓存、`noa/1`、dsh 接管、Bridge 模式与端到端链路。
 
 ## 项目结构
 
@@ -229,13 +262,14 @@ src/
   config.ts            配置模型与加载
   core/                openid 映射、被动窗口、主动配额、媒体缓存、消息段转换
   official/            官方 WSS 网关与 v2 REST
-  onebot/              OneBot v11 事件、动作路由、正向 / 反向 WS
+  onebot/              OneBot v11 事件、动作路由、正向 / 反向 WS、Bridge 上游客户端
   noa/                 noa/1 扩展（事件、动作路由、服务、入群审批）
-  dsh/                 dsh 组合包入口与 dsh-qqbot 接管层
+  dsh/                 dsh 组合包入口、dsh-qqbot 接管层、Bridge 模式
   bridge.ts            事件 fan-out 与发送实现
   cli.ts               start / doctor
 cordis.patch.yml       dsh 组合包默认配置
 locale/                dsh 插件管理器显示元数据
+tools/fake-onebot/     本地联调用假 OneBot v11 平台（同步自 stella，纯 Python，不提交）
 docs/                  用户手册与插件说明
 ```
 

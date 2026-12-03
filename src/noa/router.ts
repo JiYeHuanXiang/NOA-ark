@@ -7,6 +7,8 @@ const RET_OK = 0;
 const RET_BAD_REQUEST = 1400;
 const RET_UNSUPPORTED = 1404;
 
+export type DshToolPolicy = 'full' | 'chat' | 'safe';
+
 export interface NoaAiChatRequest {
 
   message: string;
@@ -14,6 +16,10 @@ export interface NoaAiChatRequest {
   conversationId?: string;
 
   timeoutMs?: number;
+
+  toolPolicy?: DshToolPolicy;
+
+  ephemeral?: boolean;
 }
 
 export interface NoaAiChatResult {

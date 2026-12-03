@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DshChatConf } from '../src/config.js';
-import { DshChatService, sessionIdFor, TOOL_DENY_REASON, type DshHost } from '../src/dsh/ai.js';
+import {
+  DshChatService,
+  SAFE_TOOL_DENY_REASON,
+  sessionIdFor,
+  TOOL_DENY_REASON,
+  type DshHost,
+} from '../src/dsh/ai.js';
 import type { Logger } from '../src/types.js';
 
 const logger: Logger = {
@@ -90,7 +96,7 @@ function makeAgent(behavior: AgentBehavior = {}) {
 interface CreateEntry {
   options: Record<string, unknown>;
   agent: ReturnType<typeof makeAgent>;
-  guards: Array<() => string | undefined>;
+  guards: Array<(execution?: unknown) => string | undefined>;
 }
 
 interface HostState {
@@ -114,7 +120,7 @@ function makeHost(
           },
           create: async (options: Record<string, unknown>) => {
             const agent = makeAgent(behavior);
-            const guards: Array<() => string | undefined> = [];
+            const guards: Array<(execution?: unknown) => string | undefined> = [];
             if (typeof options.setup === 'function') {
               const tools = behavior.tools === false
                 ? undefined
@@ -169,6 +175,79 @@ describe('DshChatService', () => {
     expect(sent.role).toBe('user');
     expect(sent.content).toEqual([{ type: 'text', text: '在吗' }]);
     expect(sent.source).toEqual({ kind: 'user' });
+  });
+
+  it('installs a safe guard that only allows web tools', async () => {
+    const { host, state } = makeHost({ reply: 'ok' });
+    const service = new DshChatService(host, conf(), logger);
+
+    const result = await service.chat({ message: '天气', toolPolicy: 'safe' });
+    expect(result.restricted).toBe(true);
+    expect(state.created[0].guards).toHaveLength(1);
+    const guard = state.created[0].guards[0];
+    expect(guard({ name: 'web_search' })).toBeUndefined();
+    expect(guard({ name: 'web_fetch' })).toBeUndefined();
+    expect(guard({ name: 'read' })).toBe(SAFE_TOOL_DENY_REASON);
+    expect(guard({ name: 'write' })).toBe(SAFE_TOOL_DENY_REASON);
+    expect(guard({ name: 'bash' })).toBe(SAFE_TOOL_DENY_REASON);
+    expect(guard()).toBe(SAFE_TOOL_DENY_REASON);
+  });
+
+  it('keeps the safe policy scoped to its own bridge conversation', async () => {
+    const { host, state } = makeHost();
+    const service = new DshChatService(host, conf(), logger);
+
+    await service.chat({ message: 'bridge', conversationId: 'bridge:1', toolPolicy: 'safe' });
+    await service.chat({ message: 'normal', conversationId: 'noa-chat-1' });
+
+    expect(state.created).toHaveLength(2);
+    expect(state.created[0].guards[0]({ name: 'web_search' })).toBeUndefined();
+    expect(state.created[0].guards[0]({ name: 'read' })).toBe(SAFE_TOOL_DENY_REASON);
+    expect(state.created[1].guards).toHaveLength(1);
+    expect(state.created[1].guards[0]({ name: 'web_search' })).toBe(TOOL_DENY_REASON);
+  });
+
+  it('recreates the agent when the tool policy changes', async () => {
+    const { host, state } = makeHost();
+    const service = new DshChatService(host, conf(), logger);
+
+    await service.chat({ message: 'a', conversationId: 'peer-1', toolPolicy: 'chat' });
+    await service.chat({ message: 'b', conversationId: 'peer-1', toolPolicy: 'safe' });
+
+    expect(state.created).toHaveLength(2);
+    expect(state.disposed).toHaveLength(1);
+    expect(state.created[1].guards).toHaveLength(1);
+  });
+
+  it('disposes an ephemeral conversation after the turn', async () => {
+    const { host, state } = makeHost();
+    const service = new DshChatService(host, conf({ sessionIdleMs: 600_000 }), logger);
+
+    await service.chat({
+      message: 'judge',
+      conversationId: 'judge-1',
+      toolPolicy: 'chat',
+      ephemeral: true,
+    });
+    expect(state.created).toHaveLength(1);
+    expect(state.disposed).toHaveLength(1);
+
+    await service.chat({
+      message: 'again',
+      conversationId: 'judge-1',
+      toolPolicy: 'chat',
+      ephemeral: true,
+    });
+    expect(state.created).toHaveLength(2);
+  });
+
+  it('uses the full policy when requested explicitly', async () => {
+    const { host, state } = makeHost();
+    const service = new DshChatService(host, conf({ restrictTools: true }), logger);
+
+    const result = await service.chat({ message: 'hi', toolPolicy: 'full' });
+    expect(result.restricted).toBe(false);
+    expect(state.created[0].options.setup).toBeUndefined();
   });
 
   it('skips the guard when the restriction switch is off', async () => {

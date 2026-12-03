@@ -31,6 +31,45 @@ const OneBotSchema = Schema.object({
     .description('反向 WS 下游地址列表，例如 ws://127.0.0.1:6700'),
 });
 
+const BridgeSchema = Schema.object({
+  mode: Schema.union(['forward', 'reverse', 'both'])
+    .default('forward')
+    .volatile()
+    .description('连接方式：forward=dsh 拨入外部平台，reverse=外部平台拨入 dsh，both=两者'),
+  wsUrl: Schema.string()
+    .default('ws://127.0.0.1:5701')
+    .volatile()
+    .description('外部 OneBot v11 平台的正向 WS 地址；forward/both 时使用'),
+  reversePort: Schema.number()
+    .step(1)
+    .min(0)
+    .max(65535)
+    .default(6700)
+    .volatile()
+    .description('反向 WS 监听端口（0 表示随机端口）；reverse/both 时使用'),
+  reversePath: Schema.string()
+    .default('/ws')
+    .volatile()
+    .description('反向 WS 监听路径；reverse/both 时使用'),
+  accessToken: Schema.string()
+    .default('')
+    .role('secret')
+    .volatile()
+    .description('外部 OneBot 平台的鉴权令牌（正向与反向共用）；留空表示不鉴权'),
+  groupReply: Schema.union(['mention', 'all', 'off'])
+    .default('mention')
+    .volatile()
+    .description('群聊回复策略：mention=仅被 @ 时回复，all=回复所有群消息，off=不回复群聊'),
+  safeMode: Schema.boolean()
+    .default(false)
+    .volatile()
+    .description('安全模式：只允许联网查询和知识库回复，拒绝本地文件/命令类输入'),
+  safeReply: Schema.string()
+    .default('')
+    .volatile()
+    .description('安全模式拒绝时回复的文本；留空表示忽略该消息'),
+});
+
 const TakeoverSchema = Schema.object({
   appId: Schema.string()
     .default('')
@@ -75,7 +114,12 @@ const DshChatSchema = Schema.object({
 });
 
 export const Config = Schema.object({
+  mode: Schema.union(['ark', 'bridge'])
+    .default('ark')
+    .volatile()
+    .description('运行模式：ark=接管 dsh-qqbot 并对外提供 OneBot 服务；bridge=连接外部 OneBot 平台并用 dsh AI 回复'),
   onebot: OneBotSchema,
+  bridge: BridgeSchema,
   takeover: TakeoverSchema,
   dshChat: DshChatSchema,
 });

@@ -8,7 +8,33 @@ window.__ModuleLoader__.load({
     const zh = {
       title: 'NOA 方舟 OneBot 桥',
       settingsLabel: 'NOA 方舟',
-      intro: '把 QQ 官方机器人转成 OneBot v11，并在 OneBot 客户端与 dsh 之间做回复隔离。',
+      intro: '把 QQ 官方机器人转成 OneBot v11，或把 dsh 接入外部 OneBot 平台。',
+      runMode: '运行模式',
+      runModeHint: 'Ark：接管 dsh-qqbot，把 QQ 官方机器人转为 OneBot 服务；Bridge：作为 OneBot 客户端接入外部平台，由 dsh AI 回复消息。切换后立即生效。',
+      runModeArk: 'Ark（QQ 官方机器人）',
+      runModeBridge: 'Bridge（外部 OneBot 平台）',
+      bridge: '外部 OneBot 平台',
+      bridgeMode: '连接方式',
+      bridgeModeForward: '正向：dsh 拨入外部平台',
+      bridgeModeReverse: '反向：外部平台拨入 dsh',
+      bridgeModeBoth: '正向 + 反向',
+      bridgeModeHint: '正向适合 NapCat 等提供 WS 服务端的平台；反向适合把 dsh 当作 WS 服务端、由外部平台拨入。',
+      bridgeUrl: '正向 WS 地址',
+      bridgeUrlHint: '外部平台的 WS 服务地址，例如假平台 ws://127.0.0.1:5701。鉴权令牌请在 profile 配置中设置，设置页不回显密钥。',
+      bridgeReversePort: '反向 WS 监听端口',
+      bridgeReversePath: '反向 WS 监听路径',
+      bridgeReverseHint: '外部平台拨入地址为 ws://127.0.0.1:<端口><路径>；只监听本机。',
+      bridgeGroupReply: '群聊回复策略',
+      groupReplyMention: '仅被 @ 时回复',
+      groupReplyAll: '回复所有群消息',
+      groupReplyOff: '不回复群聊',
+      bridgeAi: 'Bridge AI 回复',
+      bridgeAiHint: 'Bridge 模式下，外部平台的私聊与被 @ 群消息会自动交给 dsh AI 回复；该链路不受 noa_dsh_chat 开关影响。',
+      safeMode: '安全模式',
+      safeModeHint: '仅作用于 Bridge 收到的 OneBot 消息，不影响你在 dsh 里的正常会话。禁止 AI 读/写/改本地文件或执行命令，只允许联网查询与知识库回复；每条消息先由 dsh 判断是否包含执行指令。',
+      safeReply: '安全模式拒绝回复语',
+      safeReplyHint: '留空表示忽略被拒绝的消息，不发送任何回复。',
+      bridgeSafeOverride: '安全模式下由安全策略接管工具权限。',
       onebot: 'OneBot 服务',
       enable: '启用 OneBot v11 服务',
       mode: 'WS 模式',
@@ -37,7 +63,33 @@ window.__ModuleLoader__.load({
     const en = {
       title: 'NOA Ark OneBot bridge',
       settingsLabel: 'NOA Ark',
-      intro: 'Exposes the QQ official bot as OneBot v11 and isolates replies between OneBot clients and dsh.',
+      intro: 'Exposes the QQ official bot as OneBot v11, or connects dsh to an external OneBot platform.',
+      runMode: 'Run mode',
+      runModeHint: 'Ark takes over dsh-qqbot and serves OneBot; Bridge dials an external OneBot platform and lets the dsh AI reply. Switching applies immediately.',
+      runModeArk: 'Ark (QQ official bot)',
+      runModeBridge: 'Bridge (external OneBot platform)',
+      bridge: 'External OneBot platform',
+      bridgeMode: 'Connection mode',
+      bridgeModeForward: 'Forward: dsh dials the platform',
+      bridgeModeReverse: 'Reverse: the platform dials dsh',
+      bridgeModeBoth: 'Forward + reverse',
+      bridgeModeHint: 'Forward suits platforms that expose a WS server (NapCat and similar); reverse makes dsh the WS server that the platform dials into.',
+      bridgeUrl: 'Forward WS URL',
+      bridgeUrlHint: 'The external platform WS endpoint, for example the fake platform at ws://127.0.0.1:5701. Set the access token in the profile config; the settings page never echoes secrets.',
+      bridgeReversePort: 'Reverse WS listen port',
+      bridgeReversePath: 'Reverse WS listen path',
+      bridgeReverseHint: 'The platform dials ws://127.0.0.1:<port><path>; the listener binds localhost only.',
+      bridgeGroupReply: 'Group reply policy',
+      groupReplyMention: 'Only when mentioned',
+      groupReplyAll: 'Reply to every group message',
+      groupReplyOff: 'Do not reply in groups',
+      bridgeAi: 'Bridge AI replies',
+      bridgeAiHint: 'In Bridge mode, private messages and group mentions are sent to the dsh AI automatically; this path is independent of the noa_dsh_chat switch.',
+      safeMode: 'Safe mode',
+      safeModeHint: 'Only applies to messages received through Bridge; your normal dsh sessions are unaffected. Blocks local file reads/writes/edits and command execution; only web queries and knowledge replies are allowed. Each message is classified by dsh for execution instructions first.',
+      safeReply: 'Safe-mode rejection reply',
+      safeReplyHint: 'Leave empty to ignore rejected messages without sending a reply.',
+      bridgeSafeOverride: 'Safe mode owns the AI tool policy.',
       onebot: 'OneBot service',
       enable: 'Enable the OneBot v11 service',
       mode: 'WS mode',
@@ -139,6 +191,8 @@ window.__ModuleLoader__.load({
       const onebot = config.onebot || {};
       const takeover = config.takeover || {};
       const dshChat = config.dshChat || {};
+      const bridge = config.bridge || {};
+      const runMode = config.mode === 'bridge' ? 'bridge' : 'ark';
       const disabled = snapshot.writable !== true || busy;
 
       const textInput = (path, fallback) =>
@@ -153,13 +207,23 @@ window.__ModuleLoader__.load({
           },
         });
 
-      return React.createElement(
-        'div',
-        { style: { display: 'flex', flexDirection: 'column', fontSize: 13 } },
-        React.createElement('p', { style: { marginTop: 0, opacity: 0.75 } }, t('intro')),
-        !snapshot.writable
-          ? React.createElement('p', { style: { opacity: 0.75 } }, t('readonly'))
-          : null,
+      const runModeRow = React.createElement(
+        Row,
+        { label: t('runMode'), hint: t('runModeHint') },
+        React.createElement(
+          'select',
+          {
+            style: inputStyle,
+            value: runMode,
+            disabled: disabled,
+            onChange: (event) => write(['mode'], event.target.value),
+          },
+          React.createElement('option', { value: 'ark' }, t('runModeArk')),
+          React.createElement('option', { value: 'bridge' }, t('runModeBridge')),
+        ),
+      );
+
+      const arkSections = [
         React.createElement('h3', { style: { margin: '8px 0 10px' } }, t('onebot')),
         React.createElement(Check, {
           label: t('enable'),
@@ -249,6 +313,118 @@ window.__ModuleLoader__.load({
           onChange: (value) => write(['dshChat', 'restrictTools'], value),
         }),
         React.createElement('p', { style: { opacity: 0.68, fontSize: 12, marginTop: 0 } }, t('restrictHint')),
+      ];
+
+      const bridgeMode = bridge.mode === 'reverse' || bridge.mode === 'both'
+        ? bridge.mode
+        : 'forward';
+      const bridgeSafe = bridge.safeMode === true;
+      const bridgeSections = [
+        React.createElement('h3', { style: { margin: '8px 0 10px' } }, t('bridge')),
+        React.createElement(
+          Row,
+          { label: t('bridgeMode'), hint: t('bridgeModeHint') },
+          React.createElement(
+            'select',
+            {
+              style: inputStyle,
+              value: bridgeMode,
+              disabled: disabled,
+              onChange: (event) => write(['bridge', 'mode'], event.target.value),
+            },
+            React.createElement('option', { value: 'forward' }, t('bridgeModeForward')),
+            React.createElement('option', { value: 'reverse' }, t('bridgeModeReverse')),
+            React.createElement('option', { value: 'both' }, t('bridgeModeBoth')),
+          ),
+        ),
+        bridgeMode !== 'reverse'
+          ? React.createElement(
+            Row,
+            { label: t('bridgeUrl'), hint: t('bridgeUrlHint') },
+            textInput(['bridge', 'wsUrl'], 'ws://127.0.0.1:5701'),
+          )
+          : null,
+        bridgeMode !== 'forward'
+          ? React.createElement(
+            Row,
+            { label: t('bridgeReversePort'), hint: t('bridgeReverseHint') },
+            React.createElement('input', {
+              type: 'number',
+              min: 0,
+              max: 65535,
+              style: inputStyle,
+              defaultValue: bridge.reversePort === undefined ? 6700 : bridge.reversePort,
+              disabled: disabled,
+              onBlur: (event) => {
+                const port = Number(event.target.value);
+                if (Number.isInteger(port) && port >= 0 && port <= 65535) {
+                  write(['bridge', 'reversePort'], port);
+                }
+              },
+            }),
+          )
+          : null,
+        bridgeMode !== 'forward'
+          ? React.createElement(
+            Row,
+            { label: t('bridgeReversePath') },
+            textInput(['bridge', 'reversePath'], '/ws'),
+          )
+          : null,
+        React.createElement(
+          Row,
+          { label: t('bridgeGroupReply') },
+          React.createElement(
+            'select',
+            {
+              style: inputStyle,
+              value: bridge.groupReply || 'mention',
+              disabled: disabled,
+              onChange: (event) => write(['bridge', 'groupReply'], event.target.value),
+            },
+            React.createElement('option', { value: 'mention' }, t('groupReplyMention')),
+            React.createElement('option', { value: 'all' }, t('groupReplyAll')),
+            React.createElement('option', { value: 'off' }, t('groupReplyOff')),
+          ),
+        ),
+        React.createElement('h3', { style: { margin: '8px 0 10px' } }, t('bridgeAi')),
+        React.createElement(Check, {
+          label: t('safeMode'),
+          checked: bridgeSafe,
+          disabled: disabled,
+          onChange: (value) => write(['bridge', 'safeMode'], value),
+        }),
+        React.createElement(
+          Row,
+          { label: t('safeReply'), hint: t('safeReplyHint') },
+          textInput(['bridge', 'safeReply'], ''),
+        ),
+        React.createElement('p', { style: { opacity: 0.68, fontSize: 12, marginTop: 0 } }, t('safeModeHint')),
+        React.createElement(Check, {
+          label: t('restrictTools'),
+          checked: dshChat.restrictTools !== false,
+          disabled: disabled || bridgeSafe,
+          onChange: (value) => write(['dshChat', 'restrictTools'], value),
+        }),
+        React.createElement(
+          'p',
+          { style: { opacity: 0.68, fontSize: 12, marginTop: 0 } },
+          bridgeSafe ? t('bridgeSafeOverride') : t('bridgeAiHint'),
+        ),
+        bridgeSafe
+          ? null
+          : React.createElement('p', { style: { opacity: 0.68, fontSize: 12, marginTop: 0 } }, t('restrictHint')),
+      ].filter(Boolean);
+
+      return React.createElement(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', fontSize: 13 } },
+        React.createElement('p', { style: { marginTop: 0, opacity: 0.75 } }, t('intro')),
+        !snapshot.writable
+          ? React.createElement('p', { style: { opacity: 0.75 } }, t('readonly'))
+          : null,
+        runModeRow,
+        ...(runMode === 'bridge' ? bridgeSections : arkSections),
         notice
           ? React.createElement('p', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, notice)
           : null,

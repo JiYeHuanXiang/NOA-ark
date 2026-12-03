@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "NOA Ark OneBot Bridge",
-    "description": "Takes over the installed dsh-qqbot QQ connection and exposes OneBot v11 forward/reverse WebSocket, with reply isolation between dsh and OneBot clients. Open Settings → NOA Ark (or Plugins → noa-ark → Configure) to toggle the OneBot service, reply isolation and dsh AI chat.",
+    "description": "Ark mode takes over the installed dsh-qqbot QQ connection and exposes OneBot v11 forward/reverse WebSocket with reply isolation; Bridge mode connects to an external OneBot platform over forward or reverse WS, lets the dsh AI answer messages, and offers a safe mode limited to web queries and knowledge replies. Open Settings → NOA Ark (or Plugins → noa-ark → Configure) to switch modes and edit the matching settings.",
     "detail": "docs/PLUGIN.md"
   }
 }

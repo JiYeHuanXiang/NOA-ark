@@ -1,5 +1,12 @@
 import path from 'node:path';
-import { mergeConfig, loadConfig, parseConfig, maskedAppId, type NoaConfig } from '../config.js';
+import {
+  mergeConfig,
+  loadConfig,
+  parseConfig,
+  maskedAppId,
+  type NoaConfig,
+  type NoaMode,
+} from '../config.js';
 import { dataDir as resolveDataDir, ensureDir } from '../store/json-store.js';
 import { IdMapper } from '../core/idmap.js';
 import { Rest } from '../official/rest.js';
@@ -16,6 +23,7 @@ import {
   type TakeoverSink,
 } from './takeover.js';
 import { DshChatService, type DshHost } from './ai.js';
+import { BridgeModeService } from './bridge-mode.js';
 
 export const name = 'noa-ark';
 
@@ -49,6 +57,7 @@ export interface DshTakeoverConf {
 }
 
 export interface NormalizedDshConfig {
+  mode: NoaMode;
   config: NoaConfig;
   takeover: DshTakeoverConf;
 }
@@ -86,6 +95,7 @@ export function normalizePluginConfig(
   config.noa.autoAckInteraction = autoAckInteraction;
 
   return {
+    mode: config.mode,
     config,
     takeover: { appId, autoAckInteraction, isolation, retryDelayMs },
   };
@@ -93,7 +103,7 @@ export function normalizePluginConfig(
 
 export function apply(ctx: DshPluginContext, rawConfig?: unknown): void {
   const logger = createDshLogger(ctx.logger);
-  const normalized = normalizePluginConfig(rawConfig, (message) => logger.warn(`配置：${message}`));
+  let normalized = normalizePluginConfig(rawConfig, (message) => logger.warn(`配置：${message}`));
   const host: DshHost = {
     get: (name) => {
       if (typeof ctx.get !== 'function') return undefined;
@@ -105,50 +115,134 @@ export function apply(ctx: DshPluginContext, rawConfig?: unknown): void {
     },
   };
   const ai = new DshChatService(host, normalized.config.dshChat, logger);
-  const runtime = new TakeoverRuntime(normalized.config, normalized.takeover, logger, ai);
-
-  let handle: TakeoverHandle | undefined;
+  let runner: ModeRunner | undefined;
   let disposed = false;
 
-  ctx.on?.('loader/volatile-update', () => {
+  const mount = (next: NormalizedDshConfig): void => {
+    runner?.stop();
+    runner = undefined;
     if (disposed) return;
-    const next = normalizePluginConfig(rawConfig, (message) => logger.warn(`配置：${message}`));
-    runtime.applyConfig(next.config);
-    runtime.applyTakeover(next.takeover);
-  });
+    runner = next.mode === 'bridge'
+      ? new BridgeRunner(next, logger, ai)
+      : new ArkRunner(next, logger, ai);
+    void runner.start();
+  };
 
   ctx.effect?.(() => {
     return () => {
       disposed = true;
-      handle?.uninstall();
-      handle = undefined;
-      void runtime.close();
-      logger.info('已卸载 dsh 接管，OneBot 服务已关闭');
+      runner?.stop();
+      runner = undefined;
+      void ai.close();
+      logger.info('已卸载 noa-ark');
     };
   }, 'noa-ark.lifecycle');
 
-  void (async () => {
+  ctx.on?.('loader/volatile-update', () => {
+    if (disposed) return;
+    const next = normalizePluginConfig(rawConfig, (message) => logger.warn(`配置：${message}`));
+    const previous = normalized;
+    normalized = next;
+    ai.setConfig(next.config.dshChat);
+    if (next.mode !== previous.mode) {
+      logger.info(`运行模式已切换：${previous.mode} → ${next.mode}`);
+      mount(next);
+      return;
+    }
+    runner?.applyConfig(next);
+  });
+
+  mount(normalized);
+}
+
+interface ModeRunner {
+  start(): void | Promise<void>;
+  applyConfig(next: NormalizedDshConfig): void;
+  stop(): void;
+}
+
+class ArkRunner implements ModeRunner {
+  private readonly runtime: TakeoverRuntime;
+  private handle: TakeoverHandle | undefined;
+  private stopped = false;
+
+  constructor(
+    normalized: NormalizedDshConfig,
+    private readonly logger: Logger,
+    ai: DshChatService,
+  ) {
+    this.runtime = new TakeoverRuntime(normalized.config, normalized.takeover, logger, ai);
+  }
+
+  async start(): Promise<void> {
     try {
-      const resolved = await loadDshQqbot(logger);
-      if (disposed) return;
+      const resolved = await loadDshQqbot(this.logger);
+      if (this.stopped) return;
       if (resolved === null) {
-        logger.error('未找到 dsh 已安装的 dsh-qqbot / qqbot-nodejs，插件保持空闲');
+        this.logger.error('未找到 dsh 已安装的 dsh-qqbot / qqbot-nodejs，插件保持空闲');
         return;
       }
-      handle = installTakeover(resolved.QQBot, runtime, logger);
-      logger.info(`QQBot 旁路已挂载：${resolved.sdkPath}`);
+      this.handle = installTakeover(resolved.QQBot, this.runtime, this.logger);
+      this.logger.info(`QQBot 旁路已挂载：${resolved.sdkPath}`);
       const activation = detectDshQqbotActivation();
       if (activation !== null && !activation.bundled) {
-        logger.warn(
+        this.logger.warn(
           `dsh-qqbot 已安装但未在当前 profile 的 dsh.profile.bundles 中启用（${activation.profileDir}）；`
           + '接管层会保持空闲。启用并扫码绑定后重启 dsh：dsh plugin --profile <profile> add @tencent-connect/dsh-qqbot',
         );
       }
-      logger.info('等待 dsh-qqbot 的网关事件；收到 ready 或首条入站消息后启动 OneBot 服务');
+      this.logger.info('等待 dsh-qqbot 的网关事件；收到 ready 或首条入站消息后启动 OneBot 服务');
     } catch (err) {
-      logger.error(`接管 dsh-qqbot 失败：${err instanceof Error ? err.message : String(err)}`);
+      if (this.stopped) return;
+      this.logger.error(`接管 dsh-qqbot 失败：${err instanceof Error ? err.message : String(err)}`);
     }
-  })();
+  }
+
+  applyConfig(next: NormalizedDshConfig): void {
+    this.runtime.applyConfig(next.config);
+    this.runtime.applyTakeover(next.takeover);
+  }
+
+  stop(): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.handle?.uninstall();
+    this.handle = undefined;
+    void this.runtime.close({ disposeAi: false });
+  }
+}
+
+class BridgeRunner implements ModeRunner {
+  private service: BridgeModeService | undefined;
+  private normalized: NormalizedDshConfig;
+
+  constructor(
+    normalized: NormalizedDshConfig,
+    private readonly logger: Logger,
+    private readonly ai: DshChatService,
+  ) {
+    this.normalized = normalized;
+  }
+
+  start(): void {
+    const service = new BridgeModeService({
+      config: this.normalized.config,
+      logger: secretSafeLogger(this.logger),
+      assistant: this.ai,
+    });
+    this.service = service;
+    service.start();
+  }
+
+  applyConfig(next: NormalizedDshConfig): void {
+    this.normalized = next;
+    this.service?.applyConfig(next.config);
+  }
+
+  stop(): void {
+    this.service?.close();
+    this.service = undefined;
+  }
 }
 
 export class TakeoverRuntime implements TakeoverSink {
@@ -275,13 +369,13 @@ export class TakeoverRuntime implements TakeoverSink {
     this.logger.warn(`QQ 网关断开：${reason}`);
   }
 
-  async close(): Promise<void> {
+  async close(options: { disposeAi?: boolean } = {}): Promise<void> {
     this.closed = true;
     this.restartRequested = false;
     const bridge = this.bridge;
     this.bridge = undefined;
     await bridge?.close();
-    await this.ai?.close();
+    if (options.disposeAi !== false) await this.ai?.close();
   }
 
   private afterStart(): void {
@@ -442,6 +536,16 @@ function createSyntheticGateway(tap: EventTap): SyntheticGateway {
     markOffline(): void {
       online = false;
     },
+  };
+}
+
+function secretSafeLogger(logger: Logger): Logger {
+  const clean = (message: string): string => message.replace(/(access_token=)[^&\s)]+/gi, '$1***');
+  return {
+    debug: (message) => logger.debug(clean(message)),
+    info: (message) => logger.info(clean(message)),
+    warn: (message) => logger.warn(clean(message)),
+    error: (message) => logger.error(clean(message)),
   };
 }
 

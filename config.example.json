@@ -1,4 +1,15 @@
 {
+  "mode": "ark",
+  "bridge": {
+    "mode": "forward",
+    "wsUrl": "ws://127.0.0.1:5701",
+    "reversePort": 6700,
+    "reversePath": "/ws",
+    "accessToken": "",
+    "groupReply": "mention",
+    "safeMode": false,
+    "safeReply": ""
+  },
   "idMode": "mapped",
   "passiveOverflow": "fail",
   "intents": 0,

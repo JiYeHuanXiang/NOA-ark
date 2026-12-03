@@ -128,6 +128,66 @@ describe('normalizePluginConfig', () => {
     expect(warnings.some((message) => message.includes('onebot.mode'))).toBe(true);
   });
 
+  it('defaults to ark mode with bridge defaults for the fake platform', () => {
+    const { mode, config } = normalizePluginConfig(undefined, () => undefined);
+
+    expect(mode).toBe('ark');
+    expect(config.bridge).toEqual({
+      mode: 'forward',
+      wsUrl: 'ws://127.0.0.1:5701',
+      reversePort: 6700,
+      reversePath: '/ws',
+      accessToken: '',
+      groupReply: 'mention',
+      safeMode: false,
+      safeReply: '',
+    });
+  });
+
+  it('accepts bridge mode overrides', () => {
+    const warnings: string[] = [];
+    const { mode, config } = normalizePluginConfig(
+      {
+        mode: 'bridge',
+        bridge: {
+          mode: 'reverse',
+          wsUrl: 'ws://127.0.0.1:6700',
+          reversePort: 6701,
+          reversePath: 'bridge',
+          accessToken: 'token',
+          groupReply: 'all',
+          safeMode: false,
+          safeReply: '拒绝执行',
+        },
+      },
+      (message) => warnings.push(message),
+    );
+
+    expect(mode).toBe('bridge');
+    expect(config.bridge).toEqual({
+      mode: 'reverse',
+      wsUrl: 'ws://127.0.0.1:6700',
+      reversePort: 6701,
+      reversePath: '/bridge',
+      accessToken: 'token',
+      groupReply: 'all',
+      safeMode: false,
+      safeReply: '拒绝执行',
+    });
+    expect(warnings).toEqual([]);
+  });
+
+  it('falls back to ark on an invalid mode', () => {
+    const warnings: string[] = [];
+    const { mode } = normalizePluginConfig(
+      { mode: 'sideways' },
+      (message) => warnings.push(message),
+    );
+
+    expect(mode).toBe('ark');
+    expect(warnings.some((message) => message.includes('mode'))).toBe(true);
+  });
+
   it('unwraps dsh volatile refs before merging config', () => {
     const write = Symbol.for('cosmokit.volatile.write');
     const ref = <T>(value: T) => ({
@@ -164,6 +224,32 @@ describe('normalizePluginConfig', () => {
 });
 
 describe('dsh Config schema', () => {
+  it('exposes volatile mode and bridge fields with defaults', () => {
+    const parsed = Config({}) as unknown as {
+      mode: { get(): string };
+      bridge: {
+        mode: { get(): string };
+        wsUrl: { get(): string };
+        reversePort: { get(): number };
+        reversePath: { get(): string };
+        accessToken: { get(): string };
+        groupReply: { get(): string };
+        safeMode: { get(): boolean };
+        safeReply: { get(): string };
+      };
+    };
+
+    expect(parsed.mode.get()).toBe('ark');
+    expect(parsed.bridge.mode.get()).toBe('forward');
+    expect(parsed.bridge.wsUrl.get()).toBe('ws://127.0.0.1:5701');
+    expect(parsed.bridge.reversePort.get()).toBe(6700);
+    expect(parsed.bridge.reversePath.get()).toBe('/ws');
+    expect(parsed.bridge.accessToken.get()).toBe('');
+    expect(parsed.bridge.groupReply.get()).toBe('mention');
+    expect(parsed.bridge.safeMode.get()).toBe(false);
+    expect(parsed.bridge.safeReply.get()).toBe('');
+  });
+
   it('exposes volatile OneBot WS fields with defaults', () => {
     const parsed = Config({}) as unknown as {
       onebot: {

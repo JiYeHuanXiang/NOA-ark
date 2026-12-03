@@ -6,6 +6,25 @@ export type PassiveOverflow = 'fail' | 'proactive';
 
 export type WsMode = 'forward' | 'reverse' | 'both';
 
+export type NoaMode = 'ark' | 'bridge';
+
+export type BridgeGroupReply = 'mention' | 'all' | 'off';
+
+export type BridgeMode = 'forward' | 'reverse' | 'both';
+
+export interface BridgeConf {
+  mode: BridgeMode;
+  wsUrl: string;
+  reversePort: number;
+  reversePath: string;
+  accessToken: string;
+
+  groupReply: BridgeGroupReply;
+
+  safeMode: boolean;
+  safeReply: string;
+}
+
 export interface OneBotConf {
   enable: boolean;
   mode: WsMode;
@@ -72,6 +91,8 @@ export interface NoaConfig {
   dataDir: string;
   idMode: IdMode;
   passiveOverflow: PassiveOverflow;
+  mode: NoaMode;
+  bridge: BridgeConf;
 
   intents: number;
 
@@ -111,6 +132,17 @@ export const DEFAULT_CONFIG: NoaConfig = {
   dataDir: '',
   idMode: 'mapped',
   passiveOverflow: 'fail',
+  mode: 'ark',
+  bridge: {
+    mode: 'forward',
+    wsUrl: 'ws://127.0.0.1:5701',
+    reversePort: 6700,
+    reversePath: '/ws',
+    accessToken: '',
+    groupReply: 'mention',
+    safeMode: false,
+    safeReply: '',
+  },
   intents: 0,
   dailyLimitPerPeer: 1000,
   perMinuteLimit: 20,
@@ -174,6 +206,39 @@ export function validateConfig(config: NoaConfig): string[] {
   }
   if (!['fail', 'proactive'].includes(config.passiveOverflow)) {
     warnings.push(`passiveOverflow「${String(config.passiveOverflow)}」无效，按 fail 运行`);
+  }
+  if (!['ark', 'bridge'].includes(config.mode)) {
+    warnings.push(`mode「${String(config.mode)}」无效，按 ark 运行`);
+  }
+  const bridge = config.bridge as BridgeConf | undefined;
+  if (bridge === undefined || !['forward', 'reverse', 'both'].includes(bridge.mode)) {
+    warnings.push('bridge.mode 必须是 forward、reverse 或 both');
+  }
+  if (bridge === undefined || typeof bridge.wsUrl !== 'string') {
+    warnings.push('bridge.wsUrl 必须是字符串');
+  } else if (config.mode === 'bridge'
+    && (bridge.mode === 'forward' || bridge.mode === 'both')
+    && bridge.wsUrl.trim() === '') {
+    warnings.push('bridge.mode 需要正向连接但 bridge.wsUrl 为空，不会连接任何外部 OneBot 平台');
+  }
+  if (bridge === undefined || !Number.isInteger(bridge.reversePort)
+    || bridge.reversePort < 0 || bridge.reversePort > 65535) {
+    warnings.push('bridge.reversePort 必须是 0..65535 的整数');
+  }
+  if (bridge === undefined || typeof bridge.reversePath !== 'string') {
+    warnings.push('bridge.reversePath 必须是字符串');
+  }
+  if (bridge === undefined || typeof bridge.accessToken !== 'string') {
+    warnings.push('bridge.accessToken 必须是字符串');
+  }
+  if (bridge === undefined || !['mention', 'all', 'off'].includes(bridge.groupReply)) {
+    warnings.push('bridge.groupReply 必须是 mention、all 或 off');
+  }
+  if (bridge === undefined || typeof bridge.safeMode !== 'boolean') {
+    warnings.push('bridge.safeMode 必须是布尔值');
+  }
+  if (bridge === undefined || typeof bridge.safeReply !== 'string') {
+    warnings.push('bridge.safeReply 必须是字符串');
   }
   if (!Number.isInteger(config.intents) || config.intents < 0) {
     warnings.push('intents 必须是 >=0 的整数（0 表示自动）');
@@ -244,6 +309,31 @@ function normalize(config: NoaConfig): NoaConfig {
   if (config.passiveOverflow !== 'fail' && config.passiveOverflow !== 'proactive') {
     config.passiveOverflow = 'fail';
   }
+  if (config.mode !== 'ark' && config.mode !== 'bridge') config.mode = 'ark';
+  if (typeof config.bridge !== 'object' || config.bridge === null) {
+    config.bridge = { ...DEFAULT_CONFIG.bridge };
+  }
+  if (config.bridge.mode !== 'forward' && config.bridge.mode !== 'reverse'
+    && config.bridge.mode !== 'both') {
+    config.bridge.mode = DEFAULT_CONFIG.bridge.mode;
+  }
+  if (typeof config.bridge.wsUrl !== 'string') config.bridge.wsUrl = DEFAULT_CONFIG.bridge.wsUrl;
+  if (!Number.isInteger(config.bridge.reversePort)
+    || config.bridge.reversePort < 0 || config.bridge.reversePort > 65535) {
+    config.bridge.reversePort = DEFAULT_CONFIG.bridge.reversePort;
+  }
+  if (typeof config.bridge.reversePath !== 'string' || config.bridge.reversePath.trim() === '') {
+    config.bridge.reversePath = DEFAULT_CONFIG.bridge.reversePath;
+  } else if (!config.bridge.reversePath.startsWith('/')) {
+    config.bridge.reversePath = `/${config.bridge.reversePath}`;
+  }
+  if (typeof config.bridge.accessToken !== 'string') config.bridge.accessToken = '';
+  if (config.bridge.groupReply !== 'mention' && config.bridge.groupReply !== 'all'
+    && config.bridge.groupReply !== 'off') {
+    config.bridge.groupReply = DEFAULT_CONFIG.bridge.groupReply;
+  }
+  if (typeof config.bridge.safeMode !== 'boolean') config.bridge.safeMode = false;
+  if (typeof config.bridge.safeReply !== 'string') config.bridge.safeReply = '';
   if (!Number.isInteger(config.intents) || config.intents < 0) config.intents = 0;
   if (typeof config.onebot !== 'object' || config.onebot === null) {
     config.onebot = { ...DEFAULT_CONFIG.onebot };

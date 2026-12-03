@@ -5,3 +5,6 @@ data/
 .zcodeignore
 *.log
 .env
+__pycache__/
+*.pyc
+/tools/fake-onebot/

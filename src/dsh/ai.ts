@@ -1,12 +1,26 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { DshChatConf } from '../config.js';
-import type { NoaAiChat, NoaAiChatRequest, NoaAiChatResult } from '../noa/router.js';
+import type {
+  DshToolPolicy,
+  NoaAiChat,
+  NoaAiChatRequest,
+  NoaAiChatResult,
+} from '../noa/router.js';
 import type { Logger } from '../types.js';
 
 const MAX_LIVE_CONVERSATIONS = 16;
 
 export const TOOL_DENY_REASON = 'noa_dsh_chat 限制模式：本次调用只允许对话回复，禁止读取、写入、修改或执行任何操作';
+
+export const SAFE_TOOL_DENY_REASON = '安全模式：只允许联网查询和基于自身知识的回复，禁止读取、写入、修改或执行本地文件与命令';
+
+export const SAFE_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
+  'web_search',
+  'web_fetch',
+  'tool:web_search',
+  'tool:web_fetch',
+]);
 
 export interface DshHost {
   get(name: string): unknown;
@@ -65,6 +79,8 @@ interface ConversationRecord {
   lastUsed: number;
 
   busy: number;
+
+  policy: DshToolPolicy;
 }
 
 export class DshChatService implements NoaAiChat {
@@ -111,7 +127,9 @@ export class DshChatService implements NoaAiChat {
   }
 
   private async runTurn(conversationId: string, request: NoaAiChatRequest): Promise<NoaAiChatResult> {
-    const record = await this.ensureAgent(conversationId);
+    const policy: DshToolPolicy = request.toolPolicy
+      ?? (this.conf.restrictTools ? 'chat' : 'full');
+    const record = await this.ensureAgent(conversationId, policy);
     record.busy += 1;
     try {
       const agent = record.handle.agent;
@@ -140,36 +158,44 @@ export class DshChatService implements NoaAiChat {
       return {
         reply: text,
         conversationId,
-        restricted: this.conf.restrictTools,
+        restricted: policy !== 'full',
       };
     } finally {
       record.busy -= 1;
       record.lastUsed = Date.now();
-      if (this.conf.sessionIdleMs === 0) await this.disposeRecord(conversationId);
-      else this.evictOverflow();
+      if (request.ephemeral === true || this.conf.sessionIdleMs === 0) {
+        await this.disposeRecord(conversationId);
+      } else {
+        this.evictOverflow();
+      }
     }
   }
 
-  private async ensureAgent(conversationId: string): Promise<ConversationRecord> {
+  private async ensureAgent(conversationId: string, policy: DshToolPolicy): Promise<ConversationRecord> {
     const existing = this.records.get(conversationId);
     if (existing !== undefined) {
-      if (Date.now() - existing.lastUsed <= this.conf.sessionIdleMs) {
+      if (existing.policy === policy
+        && Date.now() - existing.lastUsed <= this.conf.sessionIdleMs) {
         existing.lastUsed = Date.now();
         return existing;
       }
       await this.disposeRecord(conversationId);
     }
     const record: ConversationRecord = {
-      handle: await this.createAgent(conversationId),
+      handle: await this.createAgent(conversationId, policy),
       lastUsed: Date.now(),
       busy: 0,
+      policy,
     };
     this.records.set(conversationId, record);
     this.evictOverflow();
     return record;
   }
 
-  private async createAgent(conversationId: string): Promise<DshAgentHandle> {
+  private async createAgent(
+    conversationId: string,
+    policy: DshToolPolicy,
+  ): Promise<DshAgentHandle> {
     const agents = this.service<DshAgents>('agents');
     if (agents === undefined || typeof agents.create !== 'function') {
       throw new Error('当前 dsh 没有可用的 agent 服务（dsh-agent-loop 未启用），无法调用 AI');
@@ -184,13 +210,16 @@ export class DshChatService implements NoaAiChat {
         ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
       };
     }
-    if (this.conf.restrictTools) {
+    if (policy !== 'full') {
+      // policy 只装在本次请求创建的 agent 上（agentCtx 作用域），不会注册全局工具守卫。
       common.setup = (agentCtx: unknown): void => {
         const tools = isRecord(agentCtx) && isRecord(agentCtx.tools) ? agentCtx.tools : undefined;
         if (tools === undefined || typeof tools.guard !== 'function') {
           throw new Error('无法安装 dsh 工具限制（tools.guard 不可用），已拒绝本次 AI 调用');
         }
-        (tools.guard as (guard: () => string) => unknown).call(tools, () => TOOL_DENY_REASON);
+        const guard = policy === 'safe' ? safeToolGuard : () => TOOL_DENY_REASON;
+        (tools.guard as (guard: (execution?: unknown) => string | undefined) => unknown)
+          .call(tools, guard);
       };
     }
 
@@ -203,7 +232,7 @@ export class DshChatService implements NoaAiChat {
       this.logger.debug(`dshChat 续接会话失败，改为新建：${errText(err)}`);
     }
     const created = await agents.create({ sessionId, meta: { cwd }, ...common });
-    this.logger.info(`dshChat 新建对话会话（restrictTools=${this.conf.restrictTools}）`);
+    this.logger.info(`dshChat 新建对话会话（policy=${policy}）`);
     return created;
   }
 
@@ -312,6 +341,11 @@ function turnFailure(reason: unknown): string | null {
   const code = typeof error.code === 'string' && error.code !== '' ? error.code : 'UNKNOWN';
   const message = typeof error.message === 'string' && error.message !== '' ? error.message : '未知错误';
   return `${code}: ${message}`;
+}
+
+function safeToolGuard(execution?: unknown): string | undefined {
+  const name = isRecord(execution) && typeof execution.name === 'string' ? execution.name : '';
+  return SAFE_ALLOWED_TOOLS.has(name) ? undefined : SAFE_TOOL_DENY_REASON;
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout: () => void): Promise<T> {
